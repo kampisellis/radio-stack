@@ -33,7 +33,7 @@ function isEditableFocused() {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
 }
 
-export function initDevMenu({ onThemeChanged, onNextPreset }) {
+export function initDevMenu({ onThemeChanged, onNextPreset, onMorphNow }) {
   const menu = document.getElementById('dev-menu');
   const titleEl = document.getElementById('dev-menu-title');
   const closeBtn = document.getElementById('dev-close');
@@ -46,7 +46,11 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
     { key: 'menuText', picker: document.getElementById('dev-menu-text-picker'), text: document.getElementById('dev-menu-text-hex') },
   ];
 
-  // Visual / ASCII controls
+  // Visual / ASCII / Engine controls
+  const engineProcBtn = document.getElementById('dev-engine-procedural');
+  const engineMilkBtn = document.getElementById('dev-engine-milkdrop');
+  const flowSpeedInput = document.getElementById('dev-flow-speed');
+  const flowSpeedVal = document.getElementById('dev-flow-speed-val');
   const visualModeSelect = document.getElementById('dev-visual-mode');
   const hybridGlowInput = document.getElementById('dev-hybrid-glow');
   const hybridGlowVal = document.getElementById('dev-hybrid-glow-val');
@@ -56,8 +60,21 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
   const asciiCharsetInput = document.getElementById('dev-ascii-charset');
   const edgeTextInput = document.getElementById('dev-edge-text');
 
+  // Live diagnostics meters (strict CSP: native <progress> elements, zero inline style)
+  const morphReadoutEl = document.getElementById('dev-morph-readout');
+  const fpsReadoutEl = document.getElementById('dev-fps-readout');
+  const meterBass = document.getElementById('dev-meter-bass');
+  const meterBassVal = document.getElementById('dev-meter-bass-val');
+  const meterMid = document.getElementById('dev-meter-mid');
+  const meterMidVal = document.getElementById('dev-meter-mid-val');
+  const meterHigh = document.getElementById('dev-meter-high');
+  const meterHighVal = document.getElementById('dev-meter-high-val');
+  const meterBeat = document.getElementById('dev-meter-beat');
+  const meterBeatVal = document.getElementById('dev-meter-beat-val');
+
   // Status & actions
   const rendererStatusEl = document.getElementById('dev-renderer-status');
+  const morphNowBtn = document.getElementById('dev-morph-now');
   const nextPresetBtn = document.getElementById('dev-next-preset');
   const copyPresetBtn = document.getElementById('dev-copy-preset');
   const resetPaletteBtn = document.getElementById('dev-reset-palette');
@@ -66,6 +83,7 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
 
   let lastRendererInfo = null;
   let copyPresetTimer = null;
+  let morphNowTimer = null;
 
   function currentThemeObject() {
     const st = getCurrentStation();
@@ -105,6 +123,25 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
   function syncVisualInputs(s) {
     const st = getCurrentStation();
     const profile = getStationVisualProfile(st ? st.slug : '');
+    const engine = s.visualEngine === 'milkdrop' ? 'milkdrop' : 'procedural';
+    const isProc = engine === 'procedural';
+
+    if (engineProcBtn) {
+      engineProcBtn.classList.toggle('is-active', isProc);
+      engineProcBtn.setAttribute('aria-pressed', String(isProc));
+    }
+    if (engineMilkBtn) {
+      engineMilkBtn.classList.toggle('is-active', !isProc);
+      engineMilkBtn.setAttribute('aria-pressed', String(!isProc));
+    }
+    if (morphNowBtn) morphNowBtn.hidden = !isProc;
+    if (nextPresetBtn) nextPresetBtn.hidden = isProc;
+    if (copyPresetBtn) copyPresetBtn.hidden = isProc;
+
+    const spd = typeof s.flowSpeed === 'number' && Number.isFinite(s.flowSpeed) ? s.flowSpeed : 1.0;
+    if (flowSpeedInput) flowSpeedInput.value = String(spd);
+    if (flowSpeedVal) flowSpeedVal.textContent = `${spd.toFixed(2)}x`;
+
     if (visualModeSelect) visualModeSelect.value = s.visualMode || 'auto';
 
     const hasOverride = typeof s.hybridGlow === 'number' && Number.isFinite(s.hybridGlow);
@@ -159,6 +196,38 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
         }
       });
     }
+  }
+
+  if (engineProcBtn) {
+    engineProcBtn.addEventListener('click', () => {
+      updateSettings({ visualEngine: 'procedural' });
+    });
+  }
+
+  if (engineMilkBtn) {
+    engineMilkBtn.addEventListener('click', () => {
+      updateSettings({ visualEngine: 'milkdrop' });
+    });
+  }
+
+  if (flowSpeedInput) {
+    flowSpeedInput.addEventListener('input', () => {
+      const val = Math.round(Math.max(0.4, Math.min(1.8, Number(flowSpeedInput.value) || 1.0)) * 20) / 20;
+      if (flowSpeedVal) flowSpeedVal.textContent = `${val.toFixed(2)}x`;
+      updateSettings({ flowSpeed: val });
+    });
+  }
+
+  if (morphNowBtn) {
+    morphNowBtn.addEventListener('click', () => {
+      if (onMorphNow) onMorphNow();
+      morphNowBtn.textContent = '[ MORPHING... ]';
+      if (morphNowTimer !== null) window.clearTimeout(morphNowTimer);
+      morphNowTimer = window.setTimeout(() => {
+        morphNowTimer = null;
+        morphNowBtn.textContent = '[ MORPH NOW ]';
+      }, 1200);
+    });
   }
 
   if (visualModeSelect) {
@@ -330,11 +399,36 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
       syncPaletteInputs();
       syncVisualInputs(getSettings());
     },
+    updateDiagnostics(diag) {
+      if (!menu || menu.hidden || !diag) return;
+      if (morphReadoutEl) {
+        morphReadoutEl.textContent =
+          diag.visualEngine === 'procedural'
+            ? `MORPH ${Number(diag.morphX || 0).toFixed(2)},${Number(diag.morphY || 0).toFixed(2)}`
+            : '30FPS CAP';
+      }
+      if (fpsReadoutEl) {
+        fpsReadoutEl.textContent = `${Math.max(0, Math.round(diag.fps || 0))} FPS`;
+      }
+      const bass = Math.max(0, Math.min(1, Number(diag.bass) || 0));
+      const mid = Math.max(0, Math.min(1, Number(diag.mid) || 0));
+      const high = Math.max(0, Math.min(1, Number(diag.high) || 0));
+      const beat = Math.max(0, Math.min(1, Number(diag.beat) || 0));
+      if (meterBass) meterBass.value = bass;
+      if (meterBassVal) meterBassVal.textContent = `${Math.round(bass * 100)}%`;
+      if (meterMid) meterMid.value = mid;
+      if (meterMidVal) meterMidVal.textContent = `${Math.round(mid * 100)}%`;
+      if (meterHigh) meterHigh.value = high;
+      if (meterHighVal) meterHighVal.textContent = `${Math.round(high * 100)}%`;
+      if (meterBeat) meterBeat.value = beat;
+      if (meterBeatVal) meterBeatVal.textContent = `${Math.round(beat * 100)}%`;
+    },
     updateRendererStatus(info) {
       lastRendererInfo = info || null;
       if (!rendererStatusEl || !info) return;
       const {
         mode,
+        visualEngine,
         effectiveMode,
         configuredMode,
         profileLabel,
@@ -343,27 +437,39 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
         asciiFontSize,
         poolSize,
         presetName,
+        morph,
       } = info;
       const engineLabel =
-        mode === 'butterchurn-wasm'
-          ? 'Butterchurn WASM'
-          : mode === '2d-fallback'
-            ? '2D Fallback'
-            : mode === '2d-loading'
-              ? 'Loading WASM...'
-              : 'OFF';
+        mode === 'procedural-webgl2'
+          ? 'Procedural WebGL2'
+          : mode === 'procedural-2d'
+            ? 'Procedural 2D Fallback'
+            : mode === 'butterchurn-wasm'
+              ? 'Butterchurn WASM (30fps)'
+              : mode === '2d-fallback'
+                ? '2D Fallback'
+                : mode === '2d-loading'
+                  ? 'Loading WASM...'
+                  : 'OFF';
       const glowPart =
         effectiveMode === 'hybrid'
           ? ` (${Math.round((hybridGlow || 0) * 100)}%→${Math.round((zenGlow || hybridGlow || 0) * 100)}% zen)`
           : '';
       const gridPart = effectiveMode === 'ascii' || effectiveMode === 'hybrid' ? ` ${asciiFontSize || 9.5}px` : '';
       const cfgPart = configuredMode === 'auto' ? ' [auto]' : '';
-      const poolPart = poolSize ? ` (${poolSize} presets)` : '';
+      const poolPart = visualEngine === 'milkdrop' && poolSize ? ` (${poolSize} presets)` : '';
       const profilePart = profileLabel
         ? ` | ${profileLabel}: ${effectiveMode || 'off'}${glowPart}${gridPart}${cfgPart}${poolPart}`
         : '';
-      const presetPart = presetName ? `\nPreset: ${presetName}` : '';
-      rendererStatusEl.textContent = `${engineLabel}${profilePart}${presetPart}`;
+      const detailPart =
+        visualEngine === 'milkdrop'
+          ? presetName
+            ? `\nPreset: ${presetName}`
+            : ''
+          : Array.isArray(morph)
+            ? `\nMorph: (${morph[0].toFixed(2)}, ${morph[1].toFixed(2)})`
+            : '';
+      rendererStatusEl.textContent = `${engineLabel}${profilePart}${detailPart}`;
     },
   };
 }

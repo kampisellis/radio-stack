@@ -1,6 +1,7 @@
-/* visualizer.js — Station-curated Butterchurn WASM + multi-mode (ascii/hybrid/fluid) + zero-alloc audio-reactive ASCII & auto-contrast */
+/* visualizer.js — Procedural WebGL2 default engine + lazy Butterchurn WASM (30 FPS cap) + Rolling AGC + temporal-smoothed ASCII */
 
 import { isTouchDevice } from './settings.js';
+import { createProceduralEngine } from './procedural.js';
 
 const TITLE_CARD_DURATION_MS = 6500;
 const ASCII_BANNER_FADE_IN_MS = 550;
@@ -8,6 +9,8 @@ const ASCII_BANNER_HOLD_MS = 5800;
 const ASCII_BANNER_FADE_OUT_MS = 1200;
 const ASCII_BANNER_TOTAL_MS = ASCII_BANNER_FADE_IN_MS + ASCII_BANNER_HOLD_MS + ASCII_BANNER_FADE_OUT_MS;
 const TRACK_CHANGE_COOLDOWN_MS = 20000;
+const MILKDROP_MIN_FRAME_MS = 1000 / 30; // ~28–30 FPS cap so Butterchurn never runs 2–4x faster on 120Hz/144Hz displays
+const ASCII_CHAR_HYSTERESIS = 0.2;
 const FALLBACK_CHARSET = ' .:-=+*#%@';
 
 // Empirically identified WASM-crashing presets excluded from every pool & fallback
@@ -24,6 +27,7 @@ export const STATION_VISUAL_PROFILES = {
     hybridGlow: 0.12,
     zenGlow: 0.2,
     asciiFontSize: 10.5,
+    asciiPersist: 0.45,
     cycleMs: 32000,
     blendSec: 1.4,
     charset: ' .:-=+*#%@',
@@ -53,9 +57,10 @@ export const STATION_VISUAL_PROFILES = {
   fuzz: {
     label: 'FUZZ',
     defaultMode: 'hybrid',
-    hybridGlow: 0.18,
-    zenGlow: 0.3,
+    hybridGlow: 0.2,
+    zenGlow: 0.34,
     asciiFontSize: 9.5,
+    asciiPersist: 0.62,
     cycleMs: 50000,
     blendSec: 5.5,
     charset: " .':~^*oO8@",
@@ -86,8 +91,9 @@ export const STATION_VISUAL_PROFILES = {
     label: 'PULSE',
     defaultMode: 'hybrid',
     hybridGlow: 0.26,
-    zenGlow: 0.42,
+    zenGlow: 0.44,
     asciiFontSize: 8.5,
+    asciiPersist: 0.5,
     cycleMs: 52000,
     blendSec: 4.8,
     charset: ' .,:;+=xX#%@',
@@ -117,9 +123,10 @@ export const STATION_VISUAL_PROFILES = {
   nocturne: {
     label: 'NOCTURNE',
     defaultMode: 'hybrid',
-    hybridGlow: 0.14,
-    zenGlow: 0.24,
+    hybridGlow: 0.16,
+    zenGlow: 0.28,
     asciiFontSize: 8.5,
+    asciiPersist: 0.65,
     cycleMs: 60000,
     blendSec: 7.5,
     charset: ' .,:;-~=+*',
@@ -149,9 +156,10 @@ export const STATION_VISUAL_PROFILES = {
   groove: {
     label: 'GROOVE',
     defaultMode: 'hybrid',
-    hybridGlow: 0.18,
-    zenGlow: 0.3,
+    hybridGlow: 0.2,
+    zenGlow: 0.32,
     asciiFontSize: 9.5,
+    asciiPersist: 0.58,
     cycleMs: 44000,
     blendSec: 4.5,
     charset: ' .~-=+*#%@',
@@ -183,6 +191,7 @@ export const STATION_VISUAL_PROFILES = {
     hybridGlow: 0.15,
     zenGlow: 0.24,
     asciiFontSize: 10.5,
+    asciiPersist: 0.46,
     cycleMs: 36000,
     blendSec: 1.8,
     charset: ' .,:;+=xX$#@',
@@ -217,6 +226,7 @@ const DEFAULT_VISUAL_PROFILE = {
   hybridGlow: 0.18,
   zenGlow: 0.28,
   asciiFontSize: 9.5,
+  asciiPersist: 0.52,
   cycleMs: 40000,
   blendSec: 3.0,
   charset: FALLBACK_CHARSET,
@@ -345,6 +355,7 @@ export function createVisualizer({
   titleCardArtistEl,
   titleCardTrackEl,
   onRendererStateChange,
+  onDiagnostics,
 }) {
   const ctx = canvasEl ? canvasEl.getContext('2d') : null;
   const asciiCtx = asciiEl ? asciiEl.getContext('2d') : null;
@@ -357,10 +368,12 @@ export function createVisualizer({
 
   const touchDevice = isTouchDevice();
 
-  // Playback, mode & station profile state
+  // Playback, engine, mode & station profile state
   let enabled = false;
   let active = false;
+  let visualEngine = 'procedural'; // 'procedural' | 'milkdrop'
   let configuredMode = 'auto'; // 'auto' | 'ascii' | 'hybrid' | 'fluid'
+  let flowSpeed = 1.0;
   let hybridGlowOverride = null; // null => use active station profile default
   let asciiResolutionOverride = null; // null => use active station profile asciiFontSize
   let asciiContours = false;
@@ -375,7 +388,11 @@ export function createVisualizer({
   let lastCssGlow = -1;
   let lastFrameTimeMs = 0;
 
-  // Web Audio references & zero-allocation band/beat-flux buffers
+  // Procedural WebGL2 default engine (created lazily, zero Butterchurn WASM overhead)
+  let proceduralEngine = null;
+  let lastMorphChangeMs = 0;
+
+  // Web Audio references & zero-allocation rolling AGC + band/beat-flux buffers
   let audioCtx = null;
   let analyser = null;
   let sourceNode = null;
@@ -386,6 +403,12 @@ export function createVisualizer({
   let bassBinEnd = 3;
   let midBinEnd = 24;
   let highBinEnd = 96;
+  let agcBassFloor = 0.04;
+  let agcBassPeak = 0.42;
+  let agcMidFloor = 0.03;
+  let agcMidPeak = 0.36;
+  let agcHighFloor = 0.02;
+  let agcHighPeak = 0.28;
   let sBass = 0;
   let sMid = 0;
   let sHigh = 0;
@@ -394,9 +417,11 @@ export function createVisualizer({
   let beatFlux = 0;
   let frameAvgLum = 0.28;
   let peaks = [];
-  let lumGridBuf = new Float32Array(0);
+  let prevLumBuf = new Float32Array(0);
+  let prevCharIdxBuf = new Int16Array(0);
+  let prevAsciiGridKey = '';
 
-  // Butterchurn WASM state
+  // Butterchurn WASM state (strictly lazy — never initialized in default 'procedural' engine)
   let bcModulePromise = null;
   let bcFailed = false;
   let bcViz = null;
@@ -410,6 +435,11 @@ export function createVisualizer({
   let currentPresetName = '';
   let presetCycleTimer = null;
   let lastPresetChangeMs = 0;
+  let lastBcRenderMs = 0;
+
+  // Live diagnostics state
+  let fpsSmooth = 60;
+  let lastDiagEmitMs = 0;
 
   // Dimensions & styling
   let themeColor = '#ff2a2a';
@@ -518,21 +548,39 @@ export function createVisualizer({
     }
   }
 
-  function notifyRendererState() {
-    if (!onRendererStateChange) return;
-    const eff = resolveEffectiveMode();
-    let mode = 'off';
-    if (enabled) {
-      if (bcReady && bcViz && !bcFailed) {
-        mode = 'butterchurn-wasm';
-      } else if (bcFailed) {
-        mode = '2d-fallback';
-      } else {
-        mode = '2d-loading';
+  function ensureProceduralEngine() {
+    if (!proceduralEngine) {
+      proceduralEngine = createProceduralEngine();
+      proceduralEngine.setFlowSpeed(flowSpeed);
+      if (activeStationSlug) {
+        proceduralEngine.setStation(activeStationSlug, { instant: true });
       }
+      proceduralEngine.resize(vizW, vizH);
     }
-    onRendererStateChange({
-      mode,
+    return proceduralEngine;
+  }
+
+  function resolveRendererModeTag() {
+    if (!enabled) return 'off';
+    if (visualEngine === 'procedural') {
+      const eng = ensureProceduralEngine();
+      return eng.getBackend();
+    }
+    if (bcReady && bcViz && !bcFailed) {
+      return 'butterchurn-wasm';
+    }
+    if (bcFailed) {
+      return '2d-fallback';
+    }
+    return '2d-loading';
+  }
+
+  function buildRendererStateSnapshot() {
+    const eff = resolveEffectiveMode();
+    return {
+      mode: resolveRendererModeTag(),
+      visualEngine,
+      flowSpeed,
       effectiveMode: eff,
       configuredMode,
       stationSlug: activeStationSlug || 'default',
@@ -543,10 +591,18 @@ export function createVisualizer({
       currentGlow,
       asciiFontSize: resolveEffectiveAsciiFontSize(),
       poolSize: presetQueue.length || (activeProfile.presets ? activeProfile.presets.length : 0),
-      presetName: currentPresetName,
+      presetName: visualEngine === 'milkdrop' ? currentPresetName : '',
+      morph: proceduralEngine ? proceduralEngine.getMorph() : null,
+      fps: Math.round(fpsSmooth),
+      milkdropInitialized: Boolean(bcModulePromise || bcViz),
       asciiFilter: eff === 'ascii' || eff === 'hybrid',
       effectiveCharset: getRawActiveCharset(),
-    });
+    };
+  }
+
+  function notifyRendererState() {
+    if (!onRendererStateChange) return;
+    onRendererStateChange(buildRendererStateSnapshot());
   }
 
   function refreshColors() {
@@ -561,6 +617,16 @@ export function createVisualizer({
   }
 
   function computeVizDimensions() {
+    if (visualEngine === 'procedural') {
+      // Smart resolution scaling: max 960x540 desktop, max 480x854 (portrait) / 854x480 (landscape) mobile at DPR <= 1.0
+      const mobile = isNarrowOrTouch();
+      const maxW = mobile ? (viewW <= viewH ? 480 : 854) : 960;
+      const maxH = mobile ? (viewW <= viewH ? 854 : 480) : 540;
+      const scale = Math.min(1, maxW / Math.max(1, viewW), maxH / Math.max(1, viewH));
+      vizW = Math.max(240, Math.round(viewW * scale));
+      vizH = Math.max(180, Math.round(viewH * scale));
+      return;
+    }
     const eff = resolveEffectiveMode();
     const capDpr = isNarrowOrTouch() ? Math.min(window.devicePixelRatio || 1, 1.5) : 1;
     const targetW = eff === 'fluid' ? viewW * capDpr : viewW;
@@ -572,6 +638,17 @@ export function createVisualizer({
 
   function syncCanvasModeSize() {
     if (!canvasEl || !ctx) return;
+    if (visualEngine === 'procedural') {
+      if (canvasEl.width !== vizW || canvasEl.height !== vizH) {
+        canvasEl.width = vizW;
+        canvasEl.height = vizH;
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (proceduralEngine) {
+        proceduralEngine.resize(vizW, vizH);
+      }
+      return;
+    }
     if (bcViz && bcReady && !bcFailed) {
       if (canvasEl.width !== vizW || canvasEl.height !== vizH) {
         canvasEl.width = vizW;
@@ -765,7 +842,7 @@ export function createVisualizer({
   }
 
   async function ensureButterchurn() {
-    if (!enabled || bcFailed || !audioCtx || !canvasEl) return;
+    if (visualEngine !== 'milkdrop' || !enabled || bcFailed || !audioCtx || !canvasEl) return;
     if (bcViz && bcBoundAudioCtx === audioCtx) return;
 
     teardownButterchurn();
@@ -776,7 +853,7 @@ export function createVisualizer({
         throw new Error('WebAssembly unsupported');
       }
       const { isSupported, butterchurn, presets } = await loadButterchurnModules();
-      if (token !== bcInitToken || !enabled || !audioCtx) return;
+      if (token !== bcInitToken || visualEngine !== 'milkdrop' || !enabled || !audioCtx) return;
 
       if (!isSupported()) {
         throw new Error('WebGL2/WebAudio unsupported');
@@ -831,7 +908,7 @@ export function createVisualizer({
     }
   }
 
-  // --- Zero-Allocation Band & Beat-Flux Analyzer ---
+  // --- Zero-Allocation Rolling AGC + Band & Beat-Flux Analyzer ---
 
   function recomputeBandBins() {
     if (!analyser || !audioCtx) return;
@@ -843,13 +920,35 @@ export function createVisualizer({
     highBinEnd = Math.min(binCount, Math.max(midBinEnd + 1, Math.ceil(12000 / hzPerBin)));
   }
 
-  function updateAudioBands() {
+  function updateBandAgc(raw, floor, peak, minSpan, dt, outBuf, idx) {
+    const floorAlpha = raw < floor ? 1 - Math.exp(-dt / 0.45) : 1 - Math.exp(-dt / 5.2);
+    const peakAlpha = raw > peak ? 1 - Math.exp(-dt / 0.18) : 1 - Math.exp(-dt / 5.0);
+    const nextFloor = floor + (raw - floor) * floorAlpha;
+    const nextPeak = Math.max(nextFloor + minSpan, peak + (raw - peak) * peakAlpha);
+    const span = Math.max(minSpan, nextPeak - nextFloor * 0.85);
+    const agcNorm = Math.max(0, Math.min(1, (raw - nextFloor * 0.85) / span));
+    outBuf[idx] = Math.max(0, Math.min(1, agcNorm * 0.78 + raw * 0.34));
+    outBuf[idx + 3] = nextFloor;
+    outBuf[idx + 6] = nextPeak;
+  }
+
+  const agcScratch = new Float32Array(9); // [0..2]=norm, [3..5]=floor, [6..8]=peak
+
+  function updateAudioBands(dtSec) {
+    const dt = Math.min(0.05, Math.max(0.004, Number(dtSec) || 0.016));
     if (!analyser || !freqData) {
-      sBass *= 0.9;
-      sMid *= 0.9;
-      sHigh *= 0.9;
-      sEnergy *= 0.9;
-      beatFlux *= 0.86;
+      const decay = Math.exp(-dt / 0.22);
+      const beatDecay = Math.exp(-dt / 0.16);
+      sBass *= decay;
+      sMid *= decay;
+      sHigh *= decay;
+      sEnergy *= decay;
+      beatFlux *= beatDecay;
+      if (sBass < 0.001) sBass = 0;
+      if (sMid < 0.001) sMid = 0;
+      if (sHigh < 0.001) sHigh = 0;
+      if (sEnergy < 0.001) sEnergy = 0;
+      if (beatFlux < 0.001) beatFlux = 0;
       return false;
     }
 
@@ -881,12 +980,21 @@ export function createVisualizer({
     const hasSignal = rawBass > 0.012 || rawMid > 0.012 || rawHigh > 0.012;
 
     if (!hasSignal) {
-      // Smooth exponential decay to 0 during pause or silence
-      sBass *= 0.89;
-      sMid *= 0.89;
-      sHigh *= 0.89;
-      sEnergy *= 0.89;
-      beatFlux *= 0.84;
+      // Smooth exponential decay to 0 during pause or silence; gently relax AGC envelopes
+      const decay = Math.exp(-dt / 0.24);
+      const beatDecay = Math.exp(-dt / 0.16);
+      const envRelax = 1 - Math.exp(-dt / 2.2);
+      sBass *= decay;
+      sMid *= decay;
+      sHigh *= decay;
+      sEnergy *= decay;
+      beatFlux *= beatDecay;
+      agcBassFloor += (0.04 - agcBassFloor) * envRelax;
+      agcBassPeak += (0.42 - agcBassPeak) * envRelax;
+      agcMidFloor += (0.03 - agcMidFloor) * envRelax;
+      agcMidPeak += (0.36 - agcMidPeak) * envRelax;
+      agcHighFloor += (0.02 - agcHighFloor) * envRelax;
+      agcHighPeak += (0.28 - agcHighPeak) * envRelax;
       if (sBass < 0.001) sBass = 0;
       if (sMid < 0.001) sMid = 0;
       if (sHigh < 0.001) sHigh = 0;
@@ -895,22 +1003,43 @@ export function createVisualizer({
       return false;
     }
 
-    const atk = activeProfile.attack || 0.42;
-    const rel = activeProfile.release || 0.11;
+    // Rolling 4–6s AGC expands compressed/normalized Liquidsoap radio streams into full 0..1 musical dynamic range
+    updateBandAgc(rawBass, agcBassFloor, agcBassPeak, 0.085, dt, agcScratch, 0);
+    const normBass = agcScratch[0];
+    agcBassFloor = agcScratch[3];
+    agcBassPeak = agcScratch[6];
 
-    sBass += (rawBass > sBass ? atk : rel) * (rawBass - sBass);
-    sMid += (rawMid > sMid ? atk : rel) * (rawMid - sMid);
-    sHigh += (rawHigh > sHigh ? atk : rel) * (rawHigh - sHigh);
+    updateBandAgc(rawMid, agcMidFloor, agcMidPeak, 0.065, dt, agcScratch, 1);
+    const normMid = agcScratch[1];
+    agcMidFloor = agcScratch[4];
+    agcMidPeak = agcScratch[7];
+
+    updateBandAgc(rawHigh, agcHighFloor, agcHighPeak, 0.055, dt, agcScratch, 2);
+    const normHigh = agcScratch[2];
+    agcHighFloor = agcScratch[5];
+    agcHighPeak = agcScratch[8];
+
+    // Frame-rate independent attack/release (60Hz reference)
+    const frames60 = Math.min(3.0, Math.max(0.25, dt * 60));
+    const atk = 1 - Math.pow(1 - Math.min(0.92, activeProfile.attack || 0.42), frames60);
+    const rel = 1 - Math.pow(1 - Math.min(0.6, activeProfile.release || 0.11), frames60);
+
+    sBass += (normBass > sBass ? atk : rel) * (normBass - sBass);
+    sMid += (normMid > sMid ? atk : rel) * (normMid - sMid);
+    sHigh += (normHigh > sHigh ? atk : rel) * (normHigh - sHigh);
 
     const w = activeProfile.bandWeights || DEFAULT_VISUAL_PROFILE.bandWeights;
-    const weighted = w.bass * sBass + w.mid * sMid + w.high * sHigh;
+    const weighted = Math.max(0, Math.min(1, w.bass * sBass + w.mid * sMid + w.high * sHigh));
     sEnergy = weighted;
 
     // Gentle rolling baseline + positive flux peak detector (musical, non-strobing)
-    energyAvg += 0.03 * (weighted - energyAvg);
-    const instantFlux = Math.max(0, weighted - energyAvg * 1.14);
-    const normFlux = Math.min(1, instantFlux * 3.4);
-    beatFlux += (normFlux > beatFlux ? 0.52 : 0.12) * (normFlux - beatFlux);
+    const avgAlpha = 1 - Math.exp(-dt / 0.55);
+    energyAvg += avgAlpha * (weighted - energyAvg);
+    const instantFlux = Math.max(0, weighted - energyAvg * 1.12);
+    const normFlux = Math.min(1, instantFlux * 3.2);
+    const beatAtk = 1 - Math.pow(1 - 0.52, frames60);
+    const beatRel = 1 - Math.pow(1 - 0.13, frames60);
+    beatFlux += (normFlux > beatFlux ? beatAtk : beatRel) * (normFlux - beatFlux);
 
     return true;
   }
@@ -1156,8 +1285,9 @@ export function createVisualizer({
     return cachedSafeCharset;
   }
 
-  function drawAsciiPostProcess(effectiveMode, dtSec) {
-    if (!asciiEl || !asciiCtx || !sampleCtx || !canvasEl) return;
+  function drawAsciiPostProcess(effectiveMode, dtSec, sourceCanvas) {
+    const src = sourceCanvas || canvasEl;
+    if (!asciiEl || !asciiCtx || !sampleCtx || !src) return;
 
     if (effectiveMode === 'fluid' || effectiveMode === 'off') {
       asciiEl.hidden = true;
@@ -1192,8 +1322,22 @@ export function createVisualizer({
       sampleCanvas.height = rows;
     }
 
-    sampleCtx.drawImage(canvasEl, 0, 0, canvasEl.width, canvasEl.height, 0, 0, cols, rows);
+    // Tiny offscreen downsample readback (cols x rows, typically ~140x50) — NEVER readback full-screen buffer
+    sampleCtx.drawImage(src, 0, 0, src.width, src.height, 0, 0, cols, rows);
     const data = sampleCtx.getImageData(0, 0, cols, rows).data;
+
+    // Pre-allocated temporal luminance & character-index hysteresis buffers (zero per-frame GC churn)
+    const gridKey = `${cols}x${rows}|${activeStationSlug}|${chars}`;
+    if (prevLumBuf.length < totalCells) {
+      prevLumBuf = new Float32Array(totalCells);
+      prevCharIdxBuf = new Int16Array(totalCells);
+      prevCharIdxBuf.fill(-1);
+      prevAsciiGridKey = gridKey;
+    } else if (prevAsciiGridKey !== gridKey) {
+      prevLumBuf.fill(0, 0, totalCells);
+      prevCharIdxBuf.fill(-1, 0, totalCells);
+      prevAsciiGridKey = gridKey;
+    }
 
     // Hybrid mode smoothly interpolates between active hybridGlow and zenGlow (~1.2s glide on Zen entry/exit);
     // pure ASCII mode keeps an opaque black backdrop.
@@ -1218,13 +1362,21 @@ export function createVisualizer({
       asciiCtx.fillRect(0, 0, viewW, viewH);
     }
 
-    // Fast zero-allocation adaptive auto-contrast / whiteout guard (subsample every 4th cell)
+    // Temporal EMA luminance smoothing (frame-rate normalized to 60Hz reference) + adaptive auto-contrast
+    const basePersist = Math.max(0.25, Math.min(0.75, Number(activeProfile.asciiPersist) || 0.52));
+    const persist = Math.pow(basePersist, Math.min(2.5, Math.max(0.25, dtSec * 60)));
+    const invPersist = 1 - persist;
+
     let lumSum = 0;
     let lumSamples = 0;
-    for (let i = 0; i < totalCells; i += 4) {
-      const p = i * 4;
-      lumSum += (0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]) / 255;
-      lumSamples += 1;
+    for (let i = 0, p = 0; i < totalCells; i++, p += 4) {
+      const rawLum = (0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]) / 255;
+      const smoothLum = prevLumBuf[i] * persist + rawLum * invPersist;
+      prevLumBuf[i] = smoothLum;
+      if ((i & 3) === 0) {
+        lumSum += smoothLum;
+        lumSamples += 1;
+      }
     }
     const instAvgLum = lumSamples > 0 ? lumSum / lumSamples : 0.25;
     frameAvgLum += 0.08 * (instAvgLum - frameAvgLum);
@@ -1241,16 +1393,6 @@ export function createVisualizer({
     const useContours = asciiContours;
     const bannerAlpha = !isNarrowViewport() ? getBannerAlpha() : 0;
     const maskData = bannerAlpha > 0.01 ? ensureBannerMask(cols, rows, charW, cellH) : null;
-
-    // Reusable pre-allocated luminance buffer when contours are active (zero per-frame GC churn)
-    if (useContours) {
-      if (lumGridBuf.length < totalCells) {
-        lumGridBuf = new Float32Array(totalCells);
-      }
-      for (let i = 0, p = 0; i < totalCells; i++, p += 4) {
-        lumGridBuf[i] = (0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]) / 255;
-      }
-    }
 
     const tR = themeRGB[0];
     const tG = themeRGB[1];
@@ -1286,9 +1428,10 @@ export function createVisualizer({
         let cellColor;
 
         if (tAlpha > 0.16) {
-          const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+          const lum = prevLumBuf[idx];
           const boosted = Math.min(1, Math.max(Math.pow(lum, 0.85), 0.48 + 0.52 * tAlpha));
           const ci = Math.min(charLen - 1, Math.max(bannerMinIdx, Math.floor(boosted * charLen)));
+          prevCharIdxBuf[idx] = ci;
           ch = chars[ci];
           const br = quantizeChannel((tR * 0.82 + r * 0.18) * 0.94);
           const bg = quantizeChannel((tG * 0.82 + g * 0.18) * 0.94);
@@ -1296,15 +1439,14 @@ export function createVisualizer({
           cellColor = `rgb(${br},${bg},${bb})`;
         } else {
           let val;
+          const lum = prevLumBuf[idx];
           if (useContours) {
-            const lum = lumGridBuf[idx];
-            const right = x + 1 < cols ? lumGridBuf[idx + 1] : lum;
-            const down = y + 1 < rows ? lumGridBuf[idx + cols] : lum;
+            const right = x + 1 < cols ? prevLumBuf[idx + 1] : lum;
+            const down = y + 1 < rows ? prevLumBuf[idx + cols] : lum;
             const grad = Math.abs(lum - right) + Math.abs(lum - down);
             const rawC = Math.max(0, grad * contourGain + (lum - blackFloor) * 0.22);
             val = rawC / (1 + highlightKnee * rawC);
           } else {
-            const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
             const floored = Math.max(0, (lum - blackFloor) * invFloorSpan);
             if (floored <= 0.001) {
               val = 0;
@@ -1316,7 +1458,24 @@ export function createVisualizer({
             }
           }
 
-          const ci = Math.min(charLen - 1, Math.max(0, Math.floor(val * charLen)));
+          // Smooth character-index hysteresis prevents boundary flickering between adjacent glyphs
+          const scaledIdx = val * charLen;
+          const prevCi = prevCharIdxBuf[idx];
+          let ci;
+          if (val <= 0.001) {
+            ci = 0;
+          } else if (prevCi >= 0 && prevCi < charLen) {
+            if (scaledIdx >= prevCi + 1 + ASCII_CHAR_HYSTERESIS) {
+              ci = Math.min(charLen - 1, Math.floor(scaledIdx));
+            } else if (scaledIdx < prevCi - ASCII_CHAR_HYSTERESIS) {
+              ci = Math.max(0, Math.floor(scaledIdx));
+            } else {
+              ci = prevCi;
+            }
+          } else {
+            ci = Math.min(charLen - 1, Math.max(0, Math.floor(scaledIdx)));
+          }
+          prevCharIdxBuf[idx] = ci;
           ch = chars[ci];
           if (ch === ' ') {
             if (runStr) {
@@ -1419,6 +1578,36 @@ export function createVisualizer({
 
   // --- Main Render Loop ---
 
+  const diagPayload = {
+    fps: 60,
+    bass: 0,
+    mid: 0,
+    high: 0,
+    beat: 0,
+    energy: 0,
+    morphX: 0,
+    morphY: 0,
+    visualEngine: 'procedural',
+    mode: 'procedural-webgl2',
+  };
+
+  function emitDiagnostics(nowMs) {
+    if (!onDiagnostics || nowMs - lastDiagEmitMs < 66) return;
+    lastDiagEmitMs = nowMs;
+    const m = proceduralEngine ? proceduralEngine.getMorph() : null;
+    diagPayload.fps = Math.round(fpsSmooth);
+    diagPayload.bass = sBass;
+    diagPayload.mid = sMid;
+    diagPayload.high = sHigh;
+    diagPayload.beat = beatFlux;
+    diagPayload.energy = sEnergy;
+    diagPayload.morphX = m ? m[0] : 0;
+    diagPayload.morphY = m ? m[1] : 0;
+    diagPayload.visualEngine = visualEngine;
+    diagPayload.mode = resolveRendererModeTag();
+    onDiagnostics(diagPayload);
+  }
+
   function drawFrame() {
     if (!enabled || !active || document.hidden || !ctx) {
       rafId = null;
@@ -1427,7 +1616,8 @@ export function createVisualizer({
     }
 
     const nowMs = performance.now();
-    const dtSec = lastFrameTimeMs > 0 ? Math.min(0.15, Math.max(0.008, (nowMs - lastFrameTimeMs) / 1000)) : 0.016;
+    const rawDtSec = lastFrameTimeMs > 0 ? (nowMs - lastFrameTimeMs) / 1000 : 0.016;
+    const dtSec = Math.min(0.05, Math.max(0.004, rawDtSec));
     lastFrameTimeMs = nowMs;
 
     const maxDpr = isNarrowOrTouch() ? 1.5 : 2;
@@ -1438,35 +1628,74 @@ export function createVisualizer({
       resize();
     }
 
-    const hasSignal = updateAudioBands();
+    const hasSignal = updateAudioBands(dtSec);
     const eff = resolveEffectiveMode();
 
-    if (bcViz && bcReady && !bcFailed) {
-      try {
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        bcViz.render();
-      } catch (_) {
-        bcFailed = true;
-        teardownButterchurn();
-        drawFallback2D(hasSignal);
+    if (visualEngine === 'procedural') {
+      if (rawDtSec > 0.002 && rawDtSec < 0.5) {
+        fpsSmooth += 0.12 * (1 / rawDtSec - fpsSmooth);
+      }
+      const eng = ensureProceduralEngine();
+      const zenActive = document.body.classList.contains('zen-active');
+      const srcCanvas = eng.render({
+        dtSec,
+        bass: sBass,
+        mid: sMid,
+        high: sHigh,
+        beat: beatFlux,
+        energy: sEnergy,
+        zenActive,
+        accentRGB: themeRGB,
+        targetCanvas: canvasEl,
+        targetCtx: ctx,
+        blitToTarget: true,
+      });
+
+      if (eff === 'ascii' || eff === 'hybrid') {
+        drawAsciiPostProcess(eff, dtSec, srcCanvas);
+      }
+    } else if (bcViz && bcReady && !bcFailed) {
+      // Milkdrop engine: cap render rate to ~28–30 FPS so 120Hz/144Hz monitors never run 2–4x too fast
+      const elapsedBc = nowMs - lastBcRenderMs;
+      if (lastBcRenderMs === 0 || elapsedBc >= MILKDROP_MIN_FRAME_MS - 1.5) {
+        const bcDt = lastBcRenderMs > 0 ? Math.min(0.25, Math.max(0.01, elapsedBc / 1000)) : 0.033;
+        if (lastBcRenderMs > 0) {
+          fpsSmooth += 0.18 * (1 / bcDt - fpsSmooth);
+        }
+        lastBcRenderMs = nowMs;
+        try {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          bcViz.render();
+        } catch (_) {
+          bcFailed = true;
+          teardownButterchurn();
+          drawFallback2D(hasSignal);
+        }
+        if (eff === 'ascii' || eff === 'hybrid') {
+          drawAsciiPostProcess(eff, bcDt, canvasEl);
+        }
       }
     } else {
+      if (rawDtSec > 0.002 && rawDtSec < 0.5) {
+        fpsSmooth += 0.12 * (1 / rawDtSec - fpsSmooth);
+      }
       drawFallback2D(hasSignal);
+      if (eff === 'ascii' || eff === 'hybrid') {
+        drawAsciiPostProcess(eff, dtSec, canvasEl);
+      }
     }
 
-    // In fluid mode, bypass ASCII sampling completely for maximum WebGL fluidity & minimal CPU
-    if (eff === 'ascii' || eff === 'hybrid') {
-      drawAsciiPostProcess(eff, dtSec);
-    }
-
+    emitDiagnostics(nowMs);
     rafId = window.requestAnimationFrame(drawFrame);
   }
 
   function syncLoop() {
     syncBodyModeClasses();
     if (enabled && active && !document.hidden) {
-      if (audioCtx && !bcViz && !bcFailed) {
+      if (visualEngine === 'milkdrop' && audioCtx && !bcViz && !bcFailed) {
         ensureButterchurn();
+      } else if (visualEngine === 'procedural') {
+        ensureProceduralEngine();
       }
       if (rafId === null) {
         refreshColors();
@@ -1554,10 +1783,16 @@ export function createVisualizer({
     applySettings(s) {
       if (!s || typeof s !== 'object') return;
       const prevEnabled = enabled;
+      const prevEngine = visualEngine;
       const prevEff = resolveEffectiveMode();
 
       enabled = Boolean(s.visualizer);
+      visualEngine = s.visualEngine === 'milkdrop' ? 'milkdrop' : 'procedural';
       configuredMode = typeof s.visualMode === 'string' ? s.visualMode : s.asciiFilter === false ? 'fluid' : 'auto';
+      flowSpeed =
+        typeof s.flowSpeed === 'number' && Number.isFinite(s.flowSpeed)
+          ? Math.max(0.4, Math.min(1.8, s.flowSpeed))
+          : 1.0;
       hybridGlowOverride = typeof s.hybridGlow === 'number' && Number.isFinite(s.hybridGlow) ? s.hybridGlow : null;
       asciiResolutionOverride =
         typeof s.asciiResolution === 'number' && Number.isFinite(s.asciiResolution)
@@ -1569,22 +1804,44 @@ export function createVisualizer({
       userCustomCharset = typeof s.customCharset === 'string' ? s.customCharset.slice(0, 20) : '';
       cachedCharsetKey = '';
 
+      if (proceduralEngine) {
+        proceduralEngine.setFlowSpeed(flowSpeed);
+      }
+
       if (!titleCardEnabled) {
         hideTitleCard();
       }
 
       syncBodyModeClasses({ snapGlow: true });
       const nextEff = resolveEffectiveMode();
-      if (nextEff !== prevEff) {
+      const engineChanged = visualEngine !== prevEngine;
+
+      if (engineChanged || nextEff !== prevEff) {
         computeVizDimensions();
         syncCanvasModeSize();
       }
       renderEdgeOverlays();
 
-      if (prevEnabled && !enabled) {
-        teardownButterchurn();
-      } else if (enabled && audioCtx && !bcViz && !bcFailed) {
+      if (!enabled || visualEngine !== 'milkdrop') {
+        if (bcViz || bcReady || bcModulePromise) {
+          teardownButterchurn();
+        }
+      } else if (enabled && visualEngine === 'milkdrop' && audioCtx && !bcViz && !bcFailed) {
+        lastBcRenderMs = 0;
         ensureButterchurn();
+      }
+
+      if (enabled && visualEngine === 'procedural') {
+        const eng = ensureProceduralEngine();
+        eng.setFlowSpeed(flowSpeed);
+        eng.resize(vizW, vizH);
+        if (activeStationSlug && engineChanged) {
+          eng.setStation(activeStationSlug, { instant: true });
+        }
+      }
+
+      if (prevEnabled && !enabled) {
+        prevAsciiGridKey = '';
       }
 
       notifyRendererState();
@@ -1607,7 +1864,12 @@ export function createVisualizer({
       }
       renderEdgeOverlays();
 
-      if (changed && presetMap) {
+      if (proceduralEngine || visualEngine === 'procedural') {
+        const eng = ensureProceduralEngine();
+        eng.setStation(nextSlug, { instant: !blend || !changed });
+      }
+
+      if (visualEngine === 'milkdrop' && changed && presetMap) {
         presetQueue = buildStationPresetQueue(nextSlug);
         presetIndex = 0;
         if (blend && bcReady && bcViz && !bcFailed) {
@@ -1619,9 +1881,21 @@ export function createVisualizer({
     },
 
     onTrackChange() {
-      // Anti-churn guard: only blend on track change if at least 20s elapsed since the last preset load
-      if (enabled && active && !document.hidden && bcReady && bcViz && !bcFailed) {
-        if (lastPresetChangeMs > 0 && performance.now() - lastPresetChangeMs < TRACK_CHANGE_COOLDOWN_MS) {
+      if (!enabled || !active || document.hidden) return;
+      const now = performance.now();
+      // Anti-churn guard: at least 20s between track-triggered visual transitions
+      if (visualEngine === 'procedural') {
+        if (lastMorphChangeMs > 0 && now - lastMorphChangeMs < TRACK_CHANGE_COOLDOWN_MS) {
+          return;
+        }
+        const eng = ensureProceduralEngine();
+        eng.triggerTrackMorph();
+        lastMorphChangeMs = now;
+        notifyRendererState();
+        return;
+      }
+      if (bcReady && bcViz && !bcFailed) {
+        if (lastPresetChangeMs > 0 && now - lastPresetChangeMs < TRACK_CHANGE_COOLDOWN_MS) {
           return;
         }
         loadNextPreset(Math.min(activeProfile.blendSec || 3.0, 4.0));
@@ -1633,8 +1907,10 @@ export function createVisualizer({
       enabled = Boolean(val);
       if (!enabled) {
         teardownButterchurn();
-      } else if (audioCtx && !bcViz && !bcFailed) {
+      } else if (visualEngine === 'milkdrop' && audioCtx && !bcViz && !bcFailed) {
         ensureButterchurn();
+      } else if (visualEngine === 'procedural') {
+        ensureProceduralEngine();
       }
       syncBodyModeClasses();
       renderEdgeOverlays();
@@ -1665,7 +1941,7 @@ export function createVisualizer({
 
       if (!audioCtx) {
         teardownButterchurn();
-      } else if (ctxChanged && enabled && !bcFailed) {
+      } else if (visualEngine === 'milkdrop' && ctxChanged && enabled && !bcFailed) {
         ensureButterchurn();
       }
 
@@ -1681,32 +1957,38 @@ export function createVisualizer({
 
     announceTrack,
 
+    morphNow() {
+      if (visualEngine === 'procedural') {
+        const eng = ensureProceduralEngine();
+        const target = eng.morphNow(5.0);
+        lastMorphChangeMs = performance.now();
+        notifyRendererState();
+        return target;
+      }
+      return null;
+    },
+
     nextPreset(blendOverride) {
-      if (bcViz && bcReady && !bcFailed) {
+      if (visualEngine === 'milkdrop' && bcViz && bcReady && !bcFailed) {
         const b = typeof blendOverride === 'number' ? blendOverride : Math.min(activeProfile.blendSec || 2.0, 2.2);
         loadNextPreset(b);
         restartPresetCycle();
       }
     },
 
-    getRendererState() {
-      const eff = resolveEffectiveMode();
+    getProceduralDiagnostics() {
+      const eng = ensureProceduralEngine();
       return {
-        mode: !enabled ? 'off' : bcReady && bcViz && !bcFailed ? 'butterchurn-wasm' : bcFailed ? '2d-fallback' : '2d-loading',
-        effectiveMode: eff,
-        configuredMode,
-        stationSlug: activeStationSlug || 'default',
-        profileLabel: activeProfile.label,
-        profileMode: activeProfile.defaultMode,
-        hybridGlow: resolveEffectiveHybridGlow(),
-        zenGlow: resolveEffectiveZenGlow(),
-        currentGlow,
-        asciiFontSize: resolveEffectiveAsciiFontSize(),
-        poolSize: presetQueue.length || (activeProfile.presets ? activeProfile.presets.length : 0),
-        presetName: currentPresetName,
-        asciiFilter: eff === 'ascii' || eff === 'hybrid',
-        effectiveCharset: getRawActiveCharset(),
+        ...eng.compileAllForDiagnostics(),
+        activeSlug: eng.getActiveSlug(),
+        morph: eng.getMorph(),
+        morphTarget: eng.getMorphTarget(),
+        milkdropInitialized: Boolean(bcModulePromise || bcViz),
       };
+    },
+
+    getRendererState() {
+      return buildRendererStateSnapshot();
     },
   };
 }

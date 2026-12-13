@@ -74,6 +74,9 @@ const visualizer = createVisualizer({
   onRendererStateChange: (info) => {
     if (devMenu) devMenu.updateRendererStatus(info);
   },
+  onDiagnostics: (diag) => {
+    if (devMenu) devMenu.updateDiagnostics(diag);
+  },
 });
 
 const audio = createAudioEngine({
@@ -121,6 +124,9 @@ devMenu = initDevMenu({
   },
   onNextPreset: () => {
     visualizer.nextPreset();
+  },
+  onMorphNow: () => {
+    visualizer.morphNow();
   },
 });
 devMenu.updateRendererStatus(visualizer.getRendererState());

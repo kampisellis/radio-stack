@@ -144,6 +144,101 @@
   word-break: break-word;
 }
 
+.dev-diag-box {
+  padding: 7px 8px;
+  border: 1px solid var(--theme-color);
+  background: rgba(255, 255, 255, 0.02);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.dev-diag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  opacity: 0.88;
+}
+
+.dev-fps-readout {
+  font-variant-numeric: tabular-nums;
+}
+
+.dev-meters {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dev-meter-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 34px;
+  align-items: center;
+  gap: 7px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dev-meter-label {
+  font-weight: 700;
+  opacity: 0.82;
+}
+
+.dev-meter-num {
+  text-align: right;
+  opacity: 0.85;
+}
+
+.dev-meter-bar {
+  width: 100%;
+  height: 8px;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1px solid var(--theme-color);
+  background: rgba(0, 0, 0, 0.9);
+  accent-color: var(--theme-color);
+}
+
+.dev-meter-bar::-webkit-progress-bar {
+  background: rgba(0, 0, 0, 0.9);
+}
+
+.dev-meter-bar::-webkit-progress-value {
+  background: var(--theme-color);
+}
+
+.dev-meter-bar::-moz-progress-bar {
+  background: var(--theme-color);
+}
+
+.dev-engine-toggle {
+  display: inline-flex;
+  border: 1px solid var(--theme-color);
+}
+
+.dev-engine-btn {
+  border: none;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--theme-color);
+  background: transparent;
+}
+
+.dev-engine-btn + .dev-engine-btn {
+  border-left: 1px solid var(--theme-color);
+}
+
+.dev-engine-btn.is-active,
+.dev-engine-btn:hover {
+  background-color: var(--theme-color);
+  color: #000000;
+}
+
 .dev-json-preview {
   margin: 0;
   padding: 8px 10px;

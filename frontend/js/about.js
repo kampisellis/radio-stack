@@ -21,6 +21,7 @@ export function initAboutModal({ onSelectStation, onVisualizerToggle }) {
 
   // Settings form elements
   const setVisualizer = document.getElementById('set-visualizer');
+  const setVisualEngine = document.getElementById('set-visual-engine');
   const setVisualMode = document.getElementById('set-visual-mode');
   const setEdges = document.getElementById('set-edges');
   const setTitleCard = document.getElementById('set-title-card');
@@ -248,6 +249,7 @@ export function initAboutModal({ onSelectStation, onVisualizerToggle }) {
 
   function syncSettingsInputs(s) {
     if (setVisualizer) setVisualizer.checked = s.visualizer;
+    if (setVisualEngine) setVisualEngine.value = s.visualEngine || 'procedural';
     if (setVisualMode) setVisualMode.value = s.visualMode || 'auto';
     if (setEdges) setEdges.checked = s.asciiContours;
     if (setTitleCard) setTitleCard.checked = s.titleCard;
@@ -268,6 +270,11 @@ export function initAboutModal({ onSelectStation, onVisualizerToggle }) {
       updateSettings({ visualizer: enabled });
       // Must run synchronously inside the user gesture handler for iOS Safari Web Audio!
       if (onVisualizerToggle) onVisualizerToggle(enabled);
+    });
+  }
+  if (setVisualEngine) {
+    setVisualEngine.addEventListener('change', () => {
+      updateSettings({ visualEngine: setVisualEngine.value });
     });
   }
   if (setVisualMode) {

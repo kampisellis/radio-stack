@@ -1,12 +1,14 @@
 /* settings.js — persisted user preferences + device capability detection */
 
-const SETTINGS_KEY = 'radio_settings_v4';
+const SETTINGS_KEY = 'radio_settings_v5';
+const LEGACY_V4_KEY = 'radio_settings_v4';
 const LEGACY_V3_KEY = 'radio_settings_v3';
 const LEGACY_V2_KEY = 'radio_settings_v2';
 const LEGACY_V1_KEY = 'radio_settings_v1';
 const LEGACY_DEFAULT_CHARSET = ' .:-=+*#%@';
 const LEGACY_DEFAULT_RESOLUTION = 10;
 const VALID_VISUAL_MODES = new Set(['auto', 'ascii', 'hybrid', 'fluid']);
+const VALID_VISUAL_ENGINES = new Set(['procedural', 'milkdrop']);
 
 export function isTouchDevice() {
   if (typeof window === 'undefined') return false;
@@ -25,7 +27,9 @@ export function getDefaultSettings() {
   const touch = isTouchDevice();
   return {
     visualizer: true,
+    visualEngine: 'procedural',
     visualMode: 'auto',
+    flowSpeed: 1.0,
     hybridGlow: null,
     asciiFilter: true,
     asciiResolution: null,
@@ -48,6 +52,19 @@ function clamp(val, min, max, fallback) {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
+}
+
+function sanitizeVisualEngine(rawEngine) {
+  if (typeof rawEngine === 'string' && VALID_VISUAL_ENGINES.has(rawEngine)) {
+    return rawEngine;
+  }
+  return 'procedural';
+}
+
+function sanitizeFlowSpeed(rawVal) {
+  const n = Number(rawVal);
+  if (!Number.isFinite(n)) return 1.0;
+  return Math.round(Math.min(1.8, Math.max(0.4, n)) * 20) / 20;
 }
 
 function sanitizeVisualMode(rawMode, legacyAsciiFilter) {
@@ -85,11 +102,14 @@ function sanitizeSettings(raw) {
       ? raw.asciiEdgeText.slice(0, 64)
       : defaults.asciiEdgeText;
 
+  const visualEngine = sanitizeVisualEngine(raw.visualEngine);
   const visualMode = sanitizeVisualMode(raw.visualMode, raw.asciiFilter);
 
   return {
     visualizer: typeof raw.visualizer === 'boolean' ? raw.visualizer : defaults.visualizer,
+    visualEngine,
     visualMode,
+    flowSpeed: sanitizeFlowSpeed(raw.flowSpeed),
     hybridGlow: sanitizeHybridGlow(raw.hybridGlow),
     asciiFilter: visualMode !== 'fluid',
     asciiResolution: sanitizeAsciiResolution(raw.asciiResolution),
@@ -117,7 +137,21 @@ function loadSettings() {
     if (raw) {
       return sanitizeSettings(JSON.parse(raw));
     }
-    // Migrate v3 preferences cleanly into v4 (activating station-adaptive asciiFontSize unless user customized resolution)
+    // Migrate v4 preferences cleanly into v5 (introducing visualEngine: 'procedural' default + flowSpeed: 1.0 while preserving all existing preferences)
+    const v4Raw = window.localStorage.getItem(LEGACY_V4_KEY);
+    if (v4Raw) {
+      const legacy = JSON.parse(v4Raw);
+      if (legacy && typeof legacy === 'object') {
+        const migrated = sanitizeSettings({
+          ...legacy,
+          visualEngine: 'procedural',
+          flowSpeed: 1.0,
+        });
+        persistSettings(migrated);
+        return migrated;
+      }
+    }
+    // Migrate v3 preferences cleanly into v5 (activating station-adaptive asciiFontSize unless user customized resolution)
     const v3Raw = window.localStorage.getItem(LEGACY_V3_KEY);
     if (v3Raw) {
       const legacy = JSON.parse(v3Raw);
@@ -200,6 +234,7 @@ export function resetSettings() {
   currentSettings = getDefaultSettings();
   try {
     window.localStorage.removeItem(SETTINGS_KEY);
+    window.localStorage.removeItem(LEGACY_V4_KEY);
     window.localStorage.removeItem(LEGACY_V3_KEY);
     window.localStorage.removeItem(LEGACY_V2_KEY);
     window.localStorage.removeItem(LEGACY_V1_KEY);

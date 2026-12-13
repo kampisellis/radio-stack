@@ -350,6 +350,13 @@
                 <span class="retro-toggle-label" data-on="[ ON ]" data-off="[ OFF ]"></span>
               </label>
               <label class="setting-row">
+                <span class="setting-name">visual_engine :</span>
+                <select id="set-visual-engine" aria-label="Visual render engine">
+                  <option value="procedural">procedural (WebGL2 — default)</option>
+                  <option value="milkdrop">milkdrop (Butterchurn WASM)</option>
+                </select>
+              </label>
+              <label class="setting-row">
                 <span class="setting-name">visual_mode :</span>
                 <select id="set-visual-mode" aria-label="Visual render mode">
                   <option value="auto">auto (station profile)</option>
@@ -373,10 +380,10 @@
                 <input type="text" id="set-charset" placeholder="auto (station default)" maxlength="20" spellcheck="false" />
               </label>
               <p class="setting-note">
-                In <strong>auto</strong> mode each station uses its own curated preset pool, charset, grid density, and render mode
-                (PULSE/FUZZ/NOCTURNE/GROOVE in hybrid on desktop with Zen Mode glow boost, RIOT/ASPHALT in pure ASCII; fluid WebGL
-                is also available manually above). Leave custom_charset empty to use each station's default charset. Disabling
-                visualizer detaches Web Audio.
+                Default <strong>procedural</strong> engine runs lightweight station-signature WebGL2 shaders with smooth organic
+                evolution; optional <strong>milkdrop</strong> mode lazily loads Butterchurn WASM (30 FPS cap). In
+                <strong>auto</strong> mode each station uses its own charset, grid density, and render mode (PULSE/FUZZ/NOCTURNE/GROOVE
+                in hybrid on desktop with Zen Mode glow boost, RIOT/ASPHALT in pure ASCII). Disabling visualizer detaches Web Audio.
               </p>
             </div>
 
@@ -449,7 +456,7 @@
               <li><strong>Icecast2</strong> &mdash; live MP3 stream distribution</li>
               <li><strong>radio-api (Go + SQLite)</strong> &mdash; deck shuffle, live SSE, chat, &lt;3_tracks &amp; cover cache</li>
               <li><strong>FFmpeg / FFprobe</strong> &mdash; album cover extraction &amp; duration probing</li>
-              <li><strong>Butterchurn WASM</strong> &mdash; self-hosted MilkDrop WebGL2/WASM visualizer + ASCII post-processing</li>
+              <li><strong>Procedural WebGL2 + Butterchurn WASM</strong> &mdash; lightweight single-pass GLSL station shaders + optional MilkDrop WASM &amp; ASCII post-processing</li>
               <li><strong>Vanilla HTML5 / CSS / ES Modules</strong> &mdash; zero external CDNs, strict CSP</li>
             </ul>
             <p class="credits-signoff">~ self-hosted signal / zero trackers ~</p>
@@ -557,6 +564,49 @@
       <section class="dev-section">
         <h4>[ ASCII_&_VISUALIZER ]</h4>
         <div id="dev-renderer-status" class="dev-status-box">Visualizer status</div>
+        <div class="dev-diag-box" aria-label="Live audio and framerate diagnostics">
+          <div class="dev-diag-head">
+            <span>AUDIO_REACTIVITY</span>
+            <span id="dev-morph-readout" class="dev-fps-readout"></span>
+            <span id="dev-fps-readout" class="dev-fps-readout">-- FPS</span>
+          </div>
+          <div class="dev-meters">
+            <div class="dev-meter-row">
+              <span class="dev-meter-label">BASS</span>
+              <progress id="dev-meter-bass" class="dev-meter-bar" max="1" value="0"></progress>
+              <span id="dev-meter-bass-val" class="dev-meter-num">0%</span>
+            </div>
+            <div class="dev-meter-row">
+              <span class="dev-meter-label">MID</span>
+              <progress id="dev-meter-mid" class="dev-meter-bar" max="1" value="0"></progress>
+              <span id="dev-meter-mid-val" class="dev-meter-num">0%</span>
+            </div>
+            <div class="dev-meter-row">
+              <span class="dev-meter-label">HIGH</span>
+              <progress id="dev-meter-high" class="dev-meter-bar" max="1" value="0"></progress>
+              <span id="dev-meter-high-val" class="dev-meter-num">0%</span>
+            </div>
+            <div class="dev-meter-row">
+              <span class="dev-meter-label">BEAT</span>
+              <progress id="dev-meter-beat" class="dev-meter-bar" max="1" value="0"></progress>
+              <span id="dev-meter-beat-val" class="dev-meter-num">0%</span>
+            </div>
+          </div>
+        </div>
+        <div class="dev-row">
+          <span>engine</span>
+          <div class="dev-engine-toggle" role="group" aria-label="Visual engine">
+            <button type="button" id="dev-engine-procedural" class="dev-engine-btn" aria-pressed="true">PROCEDURAL</button>
+            <button type="button" id="dev-engine-milkdrop" class="dev-engine-btn" aria-pressed="false">MILKDROP</button>
+          </div>
+        </div>
+        <label class="dev-row">
+          <span>flow speed (0.4x-1.8x)</span>
+          <span class="dev-range-wrap">
+            <input type="range" id="dev-flow-speed" min="0.4" max="1.8" step="0.05" value="1.0" />
+            <span id="dev-flow-speed-val" class="dev-range-val">1.00x</span>
+          </span>
+        </label>
         <label class="dev-row">
           <span>visual mode</span>
           <select id="dev-visual-mode" class="dev-select" aria-label="Developer visual render mode">
@@ -594,8 +644,9 @@
           <input type="text" id="dev-edge-text" class="dev-text-input" maxlength="64" spellcheck="false" value="│░▒▓█▓▒░│" />
         </label>
         <div class="dev-actions">
-          <button type="button" id="dev-next-preset" class="dev-btn">[ NEXT PRESET ]</button>
-          <button type="button" id="dev-copy-preset" class="dev-btn">[ COPY PRESET ]</button>
+          <button type="button" id="dev-morph-now" class="dev-btn">[ MORPH NOW ]</button>
+          <button type="button" id="dev-next-preset" class="dev-btn" hidden>[ NEXT PRESET ]</button>
+          <button type="button" id="dev-copy-preset" class="dev-btn" hidden>[ COPY PRESET ]</button>
         </div>
       </section>
     </div>
