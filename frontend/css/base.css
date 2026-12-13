@@ -163,7 +163,7 @@ body.viz-mode-hybrid.zen-active #canvas {
   pointer-events: none;
   user-select: none;
   opacity: 0;
-  transition: opacity 0.55s ease;
+  transition: opacity 1.4s ease;
 }
 
 #title-card.visible {

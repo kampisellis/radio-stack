@@ -48,8 +48,14 @@ export function initPanels({ onFeedback }) {
   const coverArt = document.getElementById('cover-art');
   const coverPlaceholder = document.getElementById('cover-placeholder');
   const coverPlaceholderSlug = document.getElementById('cover-placeholder-slug');
+  const coverLightbox = document.getElementById('cover-lightbox');
+  const coverLightboxImg = document.getElementById('cover-lightbox-img');
+  const coverLightboxStation = document.getElementById('cover-lightbox-station');
+  const coverLightboxCaption = document.getElementById('cover-lightbox-caption');
+  const coverLightboxClose = document.getElementById('cover-lightbox-close');
 
   let chatFeedbackTimer = null;
+  let coverCloseTimer = null;
   let kaomojisLoaded = false;
 
   // Apply mobile auto-collapse into real .collapsed classes and drop pre-paint boot class
@@ -355,10 +361,96 @@ export function initPanels({ onFeedback }) {
     historyList.replaceChildren(frag);
   }
 
+  function syncCoverLightboxContent() {
+    if (!coverLightbox) return;
+    const st = getCurrentStation();
+    const np = st ? st.now_playing : null;
+    const src = (np && np.cover) || (coverArt && !coverArt.hidden ? coverArt.getAttribute('src') : '');
+    if (!src) {
+      closeCoverLightbox();
+      return;
+    }
+    if (coverLightboxImg) {
+      if (coverLightboxImg.getAttribute('src') !== src) {
+        coverLightboxImg.src = src;
+      }
+      coverLightboxImg.alt = formatTrackShort(np) || 'Album cover';
+    }
+    if (coverLightboxStation) {
+      coverLightboxStation.textContent = st ? `[ ${st.name} ]` : '[ LIVE ]';
+    }
+    if (coverLightboxCaption) {
+      coverLightboxCaption.textContent = formatTrackShort(np) || (st ? st.name : '');
+    }
+  }
+
+  function openCoverLightbox() {
+    if (!coverLightbox || !coverArt || coverArt.hidden || !coverArt.getAttribute('src')) return;
+    if (coverCloseTimer !== null) {
+      window.clearTimeout(coverCloseTimer);
+      coverCloseTimer = null;
+    }
+    syncCoverLightboxContent();
+    coverLightbox.hidden = false;
+    coverLightbox.classList.remove('open');
+    window.requestAnimationFrame(() => {
+      if (!coverLightbox.hidden) {
+        coverLightbox.classList.add('open');
+      }
+    });
+  }
+
+  function closeCoverLightbox() {
+    if (!coverLightbox || coverLightbox.hidden) return;
+    coverLightbox.classList.remove('open');
+    if (coverCloseTimer !== null) window.clearTimeout(coverCloseTimer);
+    coverCloseTimer = window.setTimeout(() => {
+      coverCloseTimer = null;
+      coverLightbox.hidden = true;
+    }, 240);
+  }
+
+  if (coverContainer) {
+    coverContainer.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      openCoverLightbox();
+    });
+    coverContainer.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        openCoverLightbox();
+      }
+    });
+  }
+
+  if (coverLightbox) {
+    coverLightbox.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (ev.target === coverLightbox || ev.target === coverLightboxImg) {
+        closeCoverLightbox();
+      }
+    });
+  }
+
+  if (coverLightboxClose) {
+    coverLightboxClose.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      closeCoverLightbox();
+    });
+  }
+
+  window.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && coverLightbox && !coverLightbox.hidden) {
+      closeCoverLightbox();
+    }
+  });
+
   if (coverArt) {
     coverArt.addEventListener('error', () => {
       coverArt.hidden = true;
+      if (coverContainer) coverContainer.classList.remove('has-cover');
       if (coverPlaceholder) coverPlaceholder.hidden = false;
+      closeCoverLightbox();
     });
   }
 
@@ -375,13 +467,19 @@ export function initPanels({ onFeedback }) {
       }
       coverArt.alt = formatTrackShort(np) || 'Album cover';
       coverArt.hidden = false;
+      if (coverContainer) coverContainer.classList.add('has-cover');
       if (coverPlaceholder) coverPlaceholder.hidden = true;
+      if (coverLightbox && !coverLightbox.hidden) {
+        syncCoverLightboxContent();
+      }
     } else {
       if (coverArt) {
         coverArt.hidden = true;
         coverArt.removeAttribute('src');
       }
+      if (coverContainer) coverContainer.classList.remove('has-cover');
       if (coverPlaceholder) coverPlaceholder.hidden = false;
+      closeCoverLightbox();
     }
   }
 
@@ -401,6 +499,9 @@ export function initPanels({ onFeedback }) {
     prependHeartDOM,
     renderCover,
     applyPanelVisibility,
+    openCoverLightbox,
+    closeCoverLightbox,
+    isCoverLightboxOpen: () => Boolean(coverLightbox && !coverLightbox.hidden),
     getUsernameInput: () => (chatUsername ? chatUsername.value.trim() : '') || getSavedUsername() || 'anon',
   };
 }

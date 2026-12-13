@@ -3,13 +3,7 @@
 const SETTINGS_KEY = 'radio_settings_v6';
 const LEGACY_V5_KEY = 'radio_settings_v5';
 const LEGACY_V4_KEY = 'radio_settings_v4';
-const LEGACY_V3_KEY = 'radio_settings_v3';
-const LEGACY_V2_KEY = 'radio_settings_v2';
-const LEGACY_V1_KEY = 'radio_settings_v1';
-const LEGACY_DEFAULT_CHARSET = ' .:-=+*#%@';
-const LEGACY_DEFAULT_RESOLUTION = 10;
 const VALID_VISUAL_MODES = new Set(['auto', 'ascii', 'hybrid', 'fluid']);
-const VALID_VISUAL_ENGINES = new Set(['milkdrop', 'procedural']);
 
 export function isTouchDevice() {
   if (typeof window === 'undefined') return false;
@@ -28,7 +22,6 @@ export function getDefaultSettings() {
   const touch = isTouchDevice();
   return {
     visualizer: true,
-    visualEngine: 'milkdrop',
     visualMode: 'auto',
     flowSpeed: 1.0,
     hybridGlow: null,
@@ -53,13 +46,6 @@ function clamp(val, min, max, fallback) {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
-}
-
-function sanitizeVisualEngine(rawEngine) {
-  if (typeof rawEngine === 'string' && VALID_VISUAL_ENGINES.has(rawEngine)) {
-    return rawEngine;
-  }
-  return 'milkdrop';
 }
 
 function sanitizeFlowSpeed(rawVal) {
@@ -103,12 +89,10 @@ function sanitizeSettings(raw) {
       ? raw.asciiEdgeText.slice(0, 64)
       : defaults.asciiEdgeText;
 
-  const visualEngine = sanitizeVisualEngine(raw.visualEngine);
   const visualMode = sanitizeVisualMode(raw.visualMode, raw.asciiFilter);
 
   return {
     visualizer: typeof raw.visualizer === 'boolean' ? raw.visualizer : defaults.visualizer,
-    visualEngine,
     visualMode,
     flowSpeed: sanitizeFlowSpeed(raw.flowSpeed),
     hybridGlow: sanitizeHybridGlow(raw.hybridGlow),
@@ -138,81 +122,16 @@ function loadSettings() {
     if (raw) {
       return sanitizeSettings(JSON.parse(raw));
     }
-    // Migrate v5 preferences cleanly into v6 (making Butterchurn WASM + GPU ASCII default while keeping all user preferences)
-    const v5Raw = window.localStorage.getItem(LEGACY_V5_KEY);
-    if (v5Raw) {
-      const legacy = JSON.parse(v5Raw);
-      if (legacy && typeof legacy === 'object') {
-        const migrated = sanitizeSettings({
-          ...legacy,
-          visualEngine: 'milkdrop',
-        });
-        persistSettings(migrated);
-        return migrated;
-      }
-    }
-    // Migrate v4 preferences cleanly into v6
-    const v4Raw = window.localStorage.getItem(LEGACY_V4_KEY);
-    if (v4Raw) {
-      const legacy = JSON.parse(v4Raw);
-      if (legacy && typeof legacy === 'object') {
-        const migrated = sanitizeSettings({
-          ...legacy,
-          visualEngine: 'milkdrop',
-          flowSpeed: 1.0,
-        });
-        persistSettings(migrated);
-        return migrated;
-      }
-    }
-    // Migrate v3 preferences cleanly into v5 (activating station-adaptive asciiFontSize unless user customized resolution)
-    const v3Raw = window.localStorage.getItem(LEGACY_V3_KEY);
-    if (v3Raw) {
-      const legacy = JSON.parse(v3Raw);
-      if (legacy && typeof legacy === 'object') {
-        const migrated = sanitizeSettings({
-          ...legacy,
-          asciiResolution:
-            legacy.asciiResolution === LEGACY_DEFAULT_RESOLUTION ? null : legacy.asciiResolution,
-        });
-        persistSettings(migrated);
-        return migrated;
-      }
-    }
-    // Migrate v2 preferences cleanly into v4 (adopting visualMode: 'auto' and station-adaptive charset/resolution unless user customized them)
-    const v2Raw = window.localStorage.getItem(LEGACY_V2_KEY);
-    if (v2Raw) {
-      const legacy = JSON.parse(v2Raw);
-      if (legacy && typeof legacy === 'object') {
-        const migrated = sanitizeSettings({
-          ...legacy,
-          visualMode: legacy.asciiFilter === false ? 'fluid' : 'auto',
-          hybridGlow: null,
-          asciiResolution:
-            legacy.asciiResolution === LEGACY_DEFAULT_RESOLUTION ? null : legacy.asciiResolution,
-          customCharset: legacy.customCharset === LEGACY_DEFAULT_CHARSET ? '' : legacy.customCharset || '',
-        });
-        persistSettings(migrated);
-        return migrated;
-      }
-    }
-    // Fallback migration from v1
-    const v1Raw = window.localStorage.getItem(LEGACY_V1_KEY);
-    if (v1Raw) {
-      const legacy = JSON.parse(v1Raw);
-      if (legacy && typeof legacy === 'object') {
-        const migrated = sanitizeSettings({
-          ...legacy,
-          visualizer: true,
-          visualMode: legacy.asciiFilter === false ? 'fluid' : 'auto',
-          hybridGlow: null,
-          asciiResolution:
-            legacy.asciiResolution === LEGACY_DEFAULT_RESOLUTION ? null : legacy.asciiResolution,
-          customCharset: legacy.customCharset === LEGACY_DEFAULT_CHARSET ? '' : legacy.customCharset || '',
-          zenDelay: legacy.zenDelay === 16 ? 30 : legacy.zenDelay,
-        });
-        persistSettings(migrated);
-        return migrated;
+    // Migrate v5/v4 preferences cleanly into v6 while preserving all user preferences
+    for (const key of [LEGACY_V5_KEY, LEGACY_V4_KEY]) {
+      const legacyRaw = window.localStorage.getItem(key);
+      if (legacyRaw) {
+        const legacy = JSON.parse(legacyRaw);
+        if (legacy && typeof legacy === 'object') {
+          const migrated = sanitizeSettings(legacy);
+          persistSettings(migrated);
+          return migrated;
+        }
       }
     }
     return getDefaultSettings();
@@ -250,9 +169,6 @@ export function resetSettings() {
     window.localStorage.removeItem(SETTINGS_KEY);
     window.localStorage.removeItem(LEGACY_V5_KEY);
     window.localStorage.removeItem(LEGACY_V4_KEY);
-    window.localStorage.removeItem(LEGACY_V3_KEY);
-    window.localStorage.removeItem(LEGACY_V2_KEY);
-    window.localStorage.removeItem(LEGACY_V1_KEY);
   } catch (_) {
     // Ignore
   }

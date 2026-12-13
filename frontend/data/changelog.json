@@ -1,6 +1,17 @@
 [
   {
     "date": "2026-12-13",
+    "version": "v0.5.0",
+    "title": "GPU WebGL2 ASCII, Beat-Synced Pools & Cover Zoom",
+    "entries": [
+      "Replaced CPU multi-color fillText loop with a single-pass WebGL2 GPU glyph-atlas ASCII shader (0 CPU readback, crisp 13–14.5px grid, unified 2-tone station color grading).",
+      "Curated 16–19 verified lightweight Butterchurn WASM presets per station (excluding heavy/whiteout shaders) with no-repeat shuffle bag, beat-synced transitions, and 24–30 FPS flow cap.",
+      "Added per-station parallel analysis EQ + headroom scaling and a raw kick/snare onset beat detector driving subtle kick breathing and Dev Menu live reactivity meters.",
+      "Added clickable album cover zoom lightbox centered over the player and smoother, longer fade-in/fade-out track title transitions."
+    ]
+  },
+  {
+    "date": "2026-12-13",
     "version": "v0.4.0",
     "title": "Stage 4 — Butterchurn WASM, ASCII Canvas, Zen Mode & Dev Menu",
     "entries": [

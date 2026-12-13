@@ -125,9 +125,6 @@ devMenu = initDevMenu({
   onNextPreset: () => {
     visualizer.nextPreset();
   },
-  onMorphNow: () => {
-    visualizer.morphNow();
-  },
 });
 devMenu.updateRendererStatus(visualizer.getRendererState());
 
@@ -137,6 +134,7 @@ const zen = createZenController({
     aboutModal.isOpen() ||
     reportModal.isOpen() ||
     devMenu.isOpen() ||
+    panels.isCoverLightboxOpen() ||
     Boolean(channelSelector && channelSelector.classList.contains('open')),
 });
 
@@ -328,6 +326,7 @@ function isBackgroundToggleTarget(target) {
     target.closest('.panel') ||
     target.closest('#bottom-status-bar') ||
     target.closest('#cover-container') ||
+    target.closest('#cover-lightbox') ||
     target.closest('#trackbar') ||
     target.closest('#about-page') ||
     target.closest('#report-modal') ||
@@ -352,7 +351,8 @@ document.addEventListener('click', (ev) => {
     !splashDismissed ||
     aboutModal.isOpen() ||
     reportModal.isOpen() ||
-    devMenu.isOpen()
+    devMenu.isOpen() ||
+    panels.isCoverLightboxOpen()
   ) {
     return;
   }

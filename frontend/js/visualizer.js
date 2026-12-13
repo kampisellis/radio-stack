@@ -1,17 +1,17 @@
-/* visualizer.js — Butterchurn WASM default (30 FPS cap, beat-synced shuffle bag) + GPU WebGL2 ASCII glyph-atlas + Kick-Onset Beat Detector + Procedural fallback */
+/* visualizer.js — Station-curated Butterchurn WASM (24-30 FPS flow cap, beat-synced shuffle bag) + GPU WebGL2 ASCII glyph-atlas + Kick-Onset Beat Detector */
 
 import { isTouchDevice } from './settings.js';
-import { createProceduralEngine } from './procedural.js';
 import { createAsciiRenderer } from './ascii-gpu.js';
 
-const TITLE_CARD_DURATION_MS = 6500;
-const ASCII_BANNER_FADE_IN_MS = 550;
-const ASCII_BANNER_HOLD_MS = 5800;
-const ASCII_BANNER_FADE_OUT_MS = 1200;
+const TITLE_CARD_DURATION_MS = 7800;
+const ASCII_BANNER_FADE_IN_MS = 1400;
+const ASCII_BANNER_HOLD_MS = 5400;
+const ASCII_BANNER_FADE_OUT_MS = 2400;
 const ASCII_BANNER_TOTAL_MS = ASCII_BANNER_FADE_IN_MS + ASCII_BANNER_HOLD_MS + ASCII_BANNER_FADE_OUT_MS;
 const TRACK_CHANGE_COOLDOWN_MS = 20000;
 const BEAT_SYNC_WINDOW_MS = 3500;
 const RECENT_PRESET_MEMORY = 12;
+const MAX_PRESET_SHADER_CHARS = 4800;
 const FALLBACK_CHARSET = ' .:-=+*#%@';
 
 // Empirically identified WASM-crashing presets excluded from every pool & fallback
@@ -19,8 +19,8 @@ const BLOCKED_PRESETS = new Set([
   'Flexi + Martin - astral projection',
 ]);
 
-// Station-curated visual & audio-reactivity profiles (20-24 verified WASM-safe presets per station,
-// tailored EQ shaping, headroom analysisGain, 2-tone palette harmony, and crisp 13-14.5px GPU ASCII density).
+// Station-curated visual & audio-reactivity profiles (16-19 verified lightweight <=4.8k shader presets per station,
+// zero whiteout/heavy presets, tailored EQ shaping, headroom analysisGain, 2-tone palette harmony, 13-14.5px GPU ASCII).
 export const STATION_VISUAL_PROFILES = {
   riot: {
     label: 'RIOT',
@@ -29,8 +29,8 @@ export const STATION_VISUAL_PROFILES = {
     zenGlow: 0.24,
     asciiFontSize: 14.5,
     targetFps: 30,
-    cycleMs: 36000,
-    blendSec: 1.5,
+    cycleMs: 38000,
+    blendSec: 2.4,
     beatSyncWaitQuiet: false,
     charset: ' .:-=+*#%@',
     colorMix: 0.34,
@@ -45,27 +45,22 @@ export const STATION_VISUAL_PROFILES = {
     blackFloor: 0.13,
     gamma: 0.88,
     highlightKnee: 0.3,
-    kickZoom: 0.03,
+    kickZoom: 0.028,
     sparkleStrength: 0.55,
     avoidMuddyRed: false,
     remixModes: [0, 1],
     presets: [
       'Cope - The Neverending Explosion of Red Liquid Fire',
       'martin - chain breaker',
-      'martin - The Bridge of Khazad-Dum',
-      'martin - extreme heat',
       'martin - witchcraft reloaded',
       'sawtooth grin roam',
       '_Rovastar + Geiss - Hurricane Nightmare (Posterize Mix)',
       'Aderrasi - Storm of the Eye (Thunder) - mash0000 - quasi pseudo meta concentrics',
       'shifter - liquid circuitry - conjugoth',
       'AdamFx 2 Geiss, Zylot and Flexi - Reaction Diffusion 3 (Overload Mix 2) EATIT4 hypno',
-      'fiShbRaiN + Flexi - witchcraft 2.0',
       'LuxXx - Play v3 (the war within all of us)',
       'gunthry is out back bloodying up the pine trees - adm atomising (v) the disintigrate (n)',
       'suksma - ed geining hateops - squeakers',
-      'Unchained - Unified Drag 2',
-      'Goody - The Wild Vort',
       'Flexi - smashing fractals [acid etching mix]',
       'Martin - acid wiring',
       '_Geiss - Artifact 01',
@@ -81,8 +76,8 @@ export const STATION_VISUAL_PROFILES = {
     zenGlow: 0.34,
     asciiFontSize: 14,
     targetFps: 29,
-    cycleMs: 50000,
-    blendSec: 6.0,
+    cycleMs: 52000,
+    blendSec: 6.5,
     beatSyncWaitQuiet: false,
     charset: " .':~^*oO8@",
     colorMix: 0.54,
@@ -106,23 +101,18 @@ export const STATION_VISUAL_PROFILES = {
       'Phat+fiShbRaiN+Eo.S_Mandala_Chasers_remix',
       'ORB - Waaa',
       'Zylot - Paint Spill (Music Reactive Paint Mix)',
-      'suksma - uninitialized variabowl (hydroponic chronic)',
       'suksma - Rovastar - Sunflower Passion (Enlightment Mix)_Phat_edit + flexi und martin shaders - circumflex in character classes in regular expression',
       'flexi - swing out on the spiral',
       'Rovastar - Oozing Resistance',
       'Geiss - Reaction Diffusion 2',
       "TonyMilkdrop - Magellan's Nebula [Flexi - you enter first + multiverse]",
-      'Flexi - mindblob mix',
       'Flexi - alien fish pond',
-      'cope + flexi - colorful marble (ghost mix)',
       'cope + martin - mother-of-pearl',
       'Flexi + Martin - cascading decay swing',
       'Flexi, fishbrain, Geiss + Martin - tokamak witchery',
-      'flexi + amandio c - organic [random mashup]',
       'Geiss - Thumb Drum',
       'Aderrasi + Geiss - Airhandler (Kali Mix) - Canvas Mix',
       'Aderrasi - Potion of Spirits',
-      'Goody - The Wild Vort',
       'martin - mucus cervix',
     ],
   },
@@ -133,8 +123,8 @@ export const STATION_VISUAL_PROFILES = {
     zenGlow: 0.44,
     asciiFontSize: 13,
     targetFps: 30,
-    cycleMs: 46000,
-    blendSec: 3.6,
+    cycleMs: 48000,
+    blendSec: 4.2,
     beatSyncWaitQuiet: false,
     charset: ' .,:;+=xX#%@',
     colorMix: 0.56,
@@ -155,22 +145,17 @@ export const STATION_VISUAL_PROFILES = {
     remixModes: [0, 1, 2, 3],
     presets: [
       'Rovastar + Loadus + Geiss - FractalDrop (Triple Mix)',
-      'Fumbling_Foo + En D & Martin - Mandelverse',
-      'martin - mandelbox explorer - high speed demo version',
       'martin - reflections on black tiles',
       'martin - disco mix 4',
       'martin [shadow harlequins shape code] - fata morgana',
-      'martin, flexi, fishbrain + sto - enterstate [random mashup]',
       'martin - glass corridor',
       'martin + flexi - diamond cutter [prismaticvortex.com] - camille - i wish i wish i wish i was constrained',
       'martin - fruit machine',
       'Martin - acid wiring',
       'Martin - liquid arrows',
-      'flexi + amandio c - organic12-3d-2.milk',
       'Flexi - smashing fractals [acid etching mix]',
       'flexi - what is the matrix',
       'Flexi - infused with the spiral',
-      'Flexi - predator-prey-spirals',
       'Flexi + amandio c - piercing 05 - Kopie (2) - Kopie',
       'MilkDrop2077.R002',
       'Geiss - Spiral Artifact',
@@ -187,8 +172,8 @@ export const STATION_VISUAL_PROFILES = {
     zenGlow: 0.3,
     asciiFontSize: 13.5,
     targetFps: 24,
-    cycleMs: 62000,
-    blendSec: 8.0,
+    cycleMs: 64000,
+    blendSec: 8.5,
     beatSyncWaitQuiet: true,
     charset: ' .,:;-~=+*',
     colorMix: 0.36,
@@ -213,11 +198,8 @@ export const STATION_VISUAL_PROFILES = {
       'Zylot - True Visionary (Final Mix)',
       'shifter - dark tides bdrv mix 2',
       'shifter - escape (sigur ros)',
-      'martin - frosty caves 2',
       'martin - angel flight',
-      'martin - bombyx mori',
       'martin - stormy sea (2010 update)',
-      'martin - castle in the air',
       'Flexi - truly soft piece of software - this is generic texturing (Jelly) ',
       'Eo.S. + Zylot - skylight (Stained Glass Majesty mix)',
       'cope + martin - mother-of-pearl',
@@ -227,7 +209,6 @@ export const STATION_VISUAL_PROFILES = {
       '_Geiss - untitled',
       'Flexi + Martin - cascading decay swing',
       'high-altitude basket unraveling - singh grooves nitrogen argon nz+',
-      'yin - 393 - Artificial Inspiration (music driven - outward)',
     ],
   },
   groove: {
@@ -237,8 +218,8 @@ export const STATION_VISUAL_PROFILES = {
     zenGlow: 0.32,
     asciiFontSize: 14,
     targetFps: 28,
-    cycleMs: 46000,
-    blendSec: 5.0,
+    cycleMs: 48000,
+    blendSec: 5.5,
     beatSyncWaitQuiet: false,
     charset: ' .~-=+*#%@',
     colorMix: 0.52,
@@ -259,25 +240,21 @@ export const STATION_VISUAL_PROFILES = {
     remixModes: [0, 1, 3],
     presets: [
       'martin - another kind of groove',
-      'Martin - charisma',
       'Flexi - mindblob [shiny mix]',
       'Geiss, Flexi + Stahlregen - Thumbdrum Tokamak [crossfiring aftermath jelly mashup]',
       'Zylot - Paint Spill (Music Reactive Paint Mix)',
-      'suksma - uninitialized variabowl (hydroponic chronic)',
       'Flexi - truly soft piece of software - this is generic texturing (Jelly) ',
       'Rovastar - Oozing Resistance',
       'flexi - swing out on the spiral',
       'Flexi + stahlregen - jelly showoff parade',
       'flexi - bouncing balls [double mindblob neon mix]',
       'Flexi - alien fish pond',
-      'Flexi - mindblob mix',
       'Geiss - Thumb Drum',
-      'cope + flexi - colorful marble (ghost mix)',
-      'flexi + amandio c - organic [random mashup]',
       'Phat+fiShbRaiN+Eo.S_Mandala_Chasers_remix',
       'Flexi, martin + geiss - dedicated to the sherwin maxawow',
-      'An AdamFX n Martin Infusion 2 flexi - Why The Sky Looks Diffrent Today - AdamFx n Martin Infusion - Tack Tile Disfunction B',
       '_Geiss - Desert Rose 2',
+      'ORB - Waaa',
+      'cope + martin - mother-of-pearl',
     ],
   },
   asphalt: {
@@ -287,8 +264,8 @@ export const STATION_VISUAL_PROFILES = {
     zenGlow: 0.26,
     asciiFontSize: 14.5,
     targetFps: 30,
-    cycleMs: 40000,
-    blendSec: 2.0,
+    cycleMs: 42000,
+    blendSec: 2.8,
     beatSyncWaitQuiet: false,
     charset: ' .,:;+=xX$#@',
     colorMix: 0.42,
@@ -313,9 +290,6 @@ export const STATION_VISUAL_PROFILES = {
       'suksma - Hexcollie - Julian Carnival - shimmy dumb grid',
       'suksma - heretical crosscut playpen',
       'Unchained - Rewop',
-      'Flexi - area 51',
-      '$$$ Royal - Mashup (431)',
-      'martin, flexi, fishbrain + sto - enterstate [random mashup]',
       '_Mig_049',
       '_Mig_085',
       'flexi - patternton, district of media, capitol of the united abstractions of fractopia',
@@ -327,7 +301,6 @@ export const STATION_VISUAL_PROFILES = {
       'Geiss - Spiral Artifact',
       'suksma - vector exp 1 - couldn′t not',
       'Halfbreak - Light of Breakers',
-      'An AdamFX n Martin Infusion 2 flexi - Why The Sky Looks Diffrent Today - AdamFx n Martin Infusion - Tack Tile Disfunction B',
     ],
   },
 };
@@ -339,8 +312,8 @@ const DEFAULT_VISUAL_PROFILE = {
   zenGlow: 0.28,
   asciiFontSize: 14,
   targetFps: 30,
-  cycleMs: 42000,
-  blendSec: 3.2,
+  cycleMs: 44000,
+  blendSec: 3.6,
   beatSyncWaitQuiet: false,
   charset: FALLBACK_CHARSET,
   colorMix: 0.5,
@@ -377,10 +350,16 @@ function isPresetSafe(preset, name) {
   const b = preset.baseVals || {};
   if (Number(b.invert || 0) >= 1) return false;
   if (Number(b.solarize || 0) >= 1) return false;
-  const gamma = Number(b.gammaadj ?? 1);
-  if (gamma >= 2.5) return false;
-  if (Number(b.brighten || 0) >= 1 && gamma >= 2.0) return false;
+  if (Number(b.brighten || 0) >= 1) return false;
+  if (Number(b.gammaadj ?? 1) > 2.05) return false;
+  const shaderLen = (preset.warp ? preset.warp.length : 0) + (preset.comp ? preset.comp.length : 0);
+  if (shaderLen > MAX_PRESET_SHADER_CHARS) return false;
   return true;
+}
+
+function smoothstep01(t) {
+  const x = t < 0 ? 0 : t > 1 ? 1 : t;
+  return x * x * (3 - 2 * x);
 }
 
 function parseHexColor(hex) {
@@ -457,10 +436,9 @@ export function createVisualizer({
 
   const touchDevice = isTouchDevice();
 
-  // Playback, engine, mode & station profile state (Butterchurn WASM is default)
+  // Playback, mode & station profile state
   let enabled = false;
   let active = false;
-  let visualEngine = 'milkdrop'; // 'milkdrop' | 'procedural'
   let configuredMode = 'auto'; // 'auto' | 'ascii' | 'hybrid' | 'fluid'
   let flowSpeed = 1.0;
   let hybridGlowOverride = null; // null => use active station profile default
@@ -477,10 +455,6 @@ export function createVisualizer({
   let lastCssGlow = -1;
   let lastFrameTimeMs = 0;
 
-  // Procedural WebGL2 optional engine (created lazily only if selected)
-  let proceduralEngine = null;
-  let lastMorphChangeMs = 0;
-
   // Per-preset subtle GPU visual remixing vector: [mirrorMode, secondaryBias, flipY, sparkleStrength]
   const activeRemix = new Float32Array([0, 0, 0, 0.45]);
 
@@ -490,14 +464,13 @@ export function createVisualizer({
   let sourceNode = null;
   let analysisNode = null;
   let freqData = null;
-  let timeData = null;
   let bassBinStart = 1;
   let subBassBinEnd = 3;
   let bassBinEnd = 4;
   let midBinEnd = 24;
   let highBinEnd = 96;
 
-  // Rolling AGC envelopes (~3.5-4.5s window, unity-sum blend to avoid ceiling saturation)
+  // Rolling AGC envelopes (~3.5-4.5s window, unity-sum blend)
   let agcBassFloor = 0.04;
   let agcBassPeak = 0.45;
   let agcMidFloor = 0.03;
@@ -506,7 +479,7 @@ export function createVisualizer({
   let agcHighPeak = 0.3;
   const agcScratch = new Float32Array(9);
 
-  // Raw sub-bass/kick onset detector state (operates BEFORE AGC clamping so BEAT never sticks at 0%)
+  // Raw sub-bass/kick onset detector state (computed BEFORE AGC so BEAT never sticks at 0%)
   let prevKickRaw = 0;
   let shortKickAvg = 0.1;
   let kickPeakTrack = 0.08;
@@ -518,7 +491,7 @@ export function createVisualizer({
   let beatFlux = 0;
   let peaks = [];
 
-  // Butterchurn WASM state (default engine, capped 24-30 FPS, beat-synced shuffle bag)
+  // Butterchurn WASM state (capped 24-30 FPS, beat-synced shuffle bag)
   let bcModulePromise = null;
   let bcFailed = false;
   let bcViz = null;
@@ -623,7 +596,6 @@ export function createVisualizer({
 
   function rollPresetRemix() {
     const modes = activeProfile.remixModes || [0, 1];
-    // 60% clean natural orientation, 40% subtle station-matched mirror/flip remix
     const mode = Math.random() < 0.6 ? 0 : modes[Math.floor(Math.random() * modes.length)];
     const secBias = (Math.random() - 0.5) * 0.36;
     const flipY = activeStationSlug === 'fuzz' || activeStationSlug === 'groove' ? (Math.random() < 0.35 ? 1 : 0) : 0;
@@ -653,24 +625,8 @@ export function createVisualizer({
     }
   }
 
-  function ensureProceduralEngine() {
-    if (!proceduralEngine) {
-      proceduralEngine = createProceduralEngine();
-      proceduralEngine.setFlowSpeed(flowSpeed);
-      if (activeStationSlug) {
-        proceduralEngine.setStation(activeStationSlug, { instant: true });
-      }
-      proceduralEngine.resize(vizW, vizH);
-    }
-    return proceduralEngine;
-  }
-
   function resolveRendererModeTag() {
     if (!enabled) return 'off';
-    if (visualEngine === 'procedural') {
-      const eng = ensureProceduralEngine();
-      return eng.getBackend();
-    }
     if (bcReady && bcViz && !bcFailed) {
       return 'butterchurn-wasm';
     }
@@ -685,7 +641,6 @@ export function createVisualizer({
     return {
       mode: resolveRendererModeTag(),
       asciiBackend: asciiRenderer.getBackend(),
-      visualEngine,
       flowSpeed,
       effectiveMode: eff,
       configuredMode,
@@ -698,10 +653,8 @@ export function createVisualizer({
       currentGlow,
       asciiFontSize: resolveEffectiveAsciiFontSize(),
       poolSize: presetQueue.length || (activeProfile.presets ? activeProfile.presets.length : 0),
-      presetName: visualEngine === 'milkdrop' ? currentPresetName : '',
-      morph: proceduralEngine ? proceduralEngine.getMorph() : null,
+      presetName: currentPresetName,
       fps: Math.round(fpsSmooth),
-      milkdropInitialized: Boolean(bcModulePromise || bcViz),
       asciiFilter: eff === 'ascii' || eff === 'hybrid',
       effectiveCharset: getRawActiveCharset(),
     };
@@ -724,15 +677,6 @@ export function createVisualizer({
 
   function computeVizDimensions() {
     const mobile = isNarrowOrTouch();
-    if (visualEngine === 'procedural') {
-      const maxW = mobile ? (viewW <= viewH ? 480 : 854) : 960;
-      const maxH = mobile ? (viewW <= viewH ? 854 : 480) : 540;
-      const scale = Math.min(1, maxW / Math.max(1, viewW), maxH / Math.max(1, viewH));
-      vizW = Math.max(240, Math.round(viewW * scale));
-      vizH = Math.max(180, Math.round(viewH * scale));
-      return;
-    }
-    // Smart Butterchurn internal buffer size: crisp enough for fluid/hybrid while staying cool & fast
     const eff = resolveEffectiveMode();
     const maxW = mobile ? 480 : eff === 'fluid' ? 960 : 768;
     const maxH = mobile ? 640 : eff === 'fluid' ? 540 : 432;
@@ -743,17 +687,6 @@ export function createVisualizer({
 
   function syncCanvasModeSize() {
     if (!canvasEl || !ctx) return;
-    if (visualEngine === 'procedural') {
-      if (canvasEl.width !== vizW || canvasEl.height !== vizH) {
-        canvasEl.width = vizW;
-        canvasEl.height = vizH;
-      }
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      if (proceduralEngine) {
-        proceduralEngine.resize(vizW, vizH);
-      }
-      return;
-    }
     if (bcViz && bcReady && !bcFailed) {
       if (canvasEl.width !== vizW || canvasEl.height !== vizH) {
         canvasEl.width = vizW;
@@ -820,7 +753,6 @@ export function createVisualizer({
   }
 
   function resize() {
-    // Cap ASCII backing DPR cleanly (1.0 on mobile, <= 1.5 on HiDPI desktop) for ultra-fast GPU rasterization
     const maxDpr = isNarrowOrTouch() ? 1.0 : 1.5;
     dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     viewW = Math.max(1, (canvasEl && canvasEl.clientWidth) || window.innerWidth);
@@ -848,7 +780,6 @@ export function createVisualizer({
       (name) => Object.prototype.hasOwnProperty.call(presetMap, name) && isPresetSafe(presetMap[name], name),
     );
     const pool = curated.length >= 6 ? curated : safePresetNames;
-    // Shuffle bag that avoids placing recently played presets at the front of the new bag
     const recentSet = new Set(recentPresets);
     const fresh = shuffleArray(pool.filter((n) => !recentSet.has(n)));
     const older = shuffleArray(pool.filter((n) => recentSet.has(n)));
@@ -874,8 +805,8 @@ export function createVisualizer({
   }
 
   function scheduleBeatSyncedPresetSwap(blendSec) {
-    if (!bcReady || !bcViz || bcFailed || visualEngine !== 'milkdrop') return;
-    const b = typeof blendSec === 'number' && Number.isFinite(blendSec) ? blendSec : activeProfile.blendSec || 3.2;
+    if (!bcReady || !bcViz || bcFailed) return;
+    const b = typeof blendSec === 'number' && Number.isFinite(blendSec) ? blendSec : activeProfile.blendSec || 3.6;
     pendingPresetSwap = {
       blendSec: b,
       deadlineMs: performance.now() + BEAT_SYNC_WINDOW_MS,
@@ -885,11 +816,11 @@ export function createVisualizer({
 
   function restartPresetCycle() {
     stopPresetCycle();
-    if (visualEngine !== 'milkdrop' || !bcReady || !bcViz || bcFailed) return;
-    const cycleMs = Math.max(18000, Number(activeProfile.cycleMs) || 44000);
+    if (!bcReady || !bcViz || bcFailed) return;
+    const cycleMs = Math.max(18000, Number(activeProfile.cycleMs) || 46000);
     presetCycleTimer = window.setInterval(() => {
-      if (enabled && active && !document.hidden && bcReady && bcViz && visualEngine === 'milkdrop') {
-        scheduleBeatSyncedPresetSwap(activeProfile.blendSec || 3.2);
+      if (enabled && active && !document.hidden && bcReady && bcViz) {
+        scheduleBeatSyncedPresetSwap(activeProfile.blendSec || 3.6);
       }
     }, cycleMs);
   }
@@ -936,7 +867,7 @@ export function createVisualizer({
     if (presetQueue.length === 0) return false;
 
     presetLoading = true;
-    const blend = typeof blendTime === 'number' && Number.isFinite(blendTime) ? blendTime : activeProfile.blendSec || 3.2;
+    const blend = typeof blendTime === 'number' && Number.isFinite(blendTime) ? blendTime : activeProfile.blendSec || 3.6;
     const token = bcInitToken;
     try {
       for (let tries = 0; tries < 8; tries++) {
@@ -973,7 +904,7 @@ export function createVisualizer({
   }
 
   async function ensureButterchurn() {
-    if (visualEngine !== 'milkdrop' || !enabled || bcFailed || !audioCtx || !canvasEl) return;
+    if (!enabled || bcFailed || !audioCtx || !canvasEl) return;
     if (bcViz && bcBoundAudioCtx === audioCtx) return;
 
     teardownButterchurn();
@@ -984,7 +915,7 @@ export function createVisualizer({
         throw new Error('WebAssembly unsupported');
       }
       const { isSupported, butterchurn, presets } = await loadButterchurnModules();
-      if (token !== bcInitToken || visualEngine !== 'milkdrop' || !enabled || !audioCtx) return;
+      if (token !== bcInitToken || !enabled || !audioCtx) return;
 
       if (!isSupported()) {
         throw new Error('WebGL2/WebAudio unsupported');
@@ -1010,7 +941,6 @@ export function createVisualizer({
         onlyUseWASM: true,
       });
 
-      // Tap the EQ-shaped & headroom-scaled parallel analysis node (never the direct speaker path)
       const tapNode = analysisNode || sourceNode || analyser;
       if (tapNode) {
         viz.connectAudio(tapNode);
@@ -1035,7 +965,7 @@ export function createVisualizer({
       bcFailed = true;
       teardownButterchurn();
       if (typeof console !== 'undefined' && console.warn) {
-        console.warn('[visualizer] Butterchurn WASM unavailable, using fallback:', err && err.message ? err.message : err);
+        console.warn('[visualizer] Butterchurn WASM unavailable, using 2D fallback:', err && err.message ? err.message : err);
       }
     }
   }
@@ -1060,7 +990,6 @@ export function createVisualizer({
     const nextPeak = Math.max(nextFloor + minSpan, peak + (raw - peak) * peakAlpha);
     const span = Math.max(minSpan, nextPeak - nextFloor * 0.9);
     const agcNorm = Math.max(0, Math.min(1, (raw - nextFloor * 0.9) / span));
-    // Unity-sum blend (0.72 + 0.28 = 1.0) preserves dynamic range without ceiling saturation at 92%
     outBuf[idx] = Math.max(0, Math.min(1, agcNorm * 0.72 + raw * 0.28));
     outBuf[idx + 3] = nextFloor;
     outBuf[idx + 6] = nextPeak;
@@ -1147,7 +1076,6 @@ export function createVisualizer({
       return false;
     }
 
-    // 1) Raw Kick/Snare Onset Detector (computed BEFORE AGC so hard-limited trance/rock kicks always punch 0->100%)
     const km = activeProfile.kickMix || DEFAULT_VISUAL_PROFILE.kickMix;
     const kickRaw = km.sub * rawSubBass + km.mid * rawMid;
     const onset = Math.max(0, kickRaw - prevKickRaw);
@@ -1162,7 +1090,6 @@ export function createVisualizer({
     kickPeakTrack = Math.max(0.042, kickPeakTrack + (rawFlux - kickPeakTrack) * peakAlpha);
     const normBeat = Math.max(0, Math.min(1, rawFlux / kickPeakTrack));
 
-    // 2) Rolling AGC for smooth bass / mid / high meters & shader dynamics
     updateBandAgc(rawBass, agcBassFloor, agcBassPeak, 0.065, dt, agcScratch, 0);
     const normBass = agcScratch[0];
     agcBassFloor = agcScratch[3];
@@ -1178,7 +1105,6 @@ export function createVisualizer({
     agcHighFloor = agcScratch[5];
     agcHighPeak = agcScratch[8];
 
-    // Frame-rate independent attack/release (60Hz reference)
     const frames60 = Math.min(3.0, Math.max(0.25, dt * 60));
     const atk = 1 - Math.pow(1 - Math.min(0.92, activeProfile.attack || 0.48), frames60);
     const rel = 1 - Math.pow(1 - Math.min(0.6, activeProfile.release || 0.14), frames60);
@@ -1197,7 +1123,7 @@ export function createVisualizer({
     return true;
   }
 
-  // --- Lightweight 2D Canvas Spectrum Fallback (only while Butterchurn WASM is loading or unavailable) ---
+  // --- Lightweight 2D Canvas Fallback (only while Butterchurn WASM is loading or unsupported) ---
 
   function drawFallback2D(hasSignal) {
     if (!ctx || !canvasEl) return;
@@ -1253,19 +1179,19 @@ export function createVisualizer({
     ctx.globalAlpha = 1;
   }
 
-  // --- Desktop In-Visualization Giant ASCII Track Banner ---
+  // --- Desktop In-Visualization Giant ASCII Track Banner (silky smoothstep fade-in/out) ---
 
   function getBannerAlpha() {
     if (!titleCardEnabled || !bannerStartMs || (!bannerPrimary && !bannerSecondary)) return 0;
     const elapsed = performance.now() - bannerStartMs;
     if (elapsed < 0 || elapsed >= ASCII_BANNER_TOTAL_MS) return 0;
     if (elapsed < ASCII_BANNER_FADE_IN_MS) {
-      return elapsed / ASCII_BANNER_FADE_IN_MS;
+      return smoothstep01(elapsed / ASCII_BANNER_FADE_IN_MS);
     }
     if (elapsed < ASCII_BANNER_FADE_IN_MS + ASCII_BANNER_HOLD_MS) {
       return 1;
     }
-    return Math.max(0, 1 - (elapsed - ASCII_BANNER_FADE_IN_MS - ASCII_BANNER_HOLD_MS) / ASCII_BANNER_FADE_OUT_MS);
+    return smoothstep01(1 - (elapsed - ASCII_BANNER_FADE_IN_MS - ASCII_BANNER_HOLD_MS) / ASCII_BANNER_FADE_OUT_MS);
   }
 
   function ensureBannerCanvas(cols, rows, charW, cellH) {
@@ -1335,7 +1261,6 @@ export function createVisualizer({
     }
     asciiEl.hidden = false;
 
-    // Smooth Zen Mode glow transition in hybrid mode; pure opaque black backdrop in ascii mode
     let backdropAlpha = 1.0;
     if (effectiveMode === 'hybrid') {
       const targetGlow = resolveTargetHybridGlow();
@@ -1408,9 +1333,6 @@ export function createVisualizer({
     high: 0,
     beat: 0,
     energy: 0,
-    morphX: 0,
-    morphY: 0,
-    visualEngine: 'milkdrop',
     mode: 'butterchurn-wasm',
     asciiBackend: asciiRenderer.getBackend(),
   };
@@ -1418,23 +1340,19 @@ export function createVisualizer({
   function emitDiagnostics(nowMs) {
     if (!onDiagnostics || nowMs - lastDiagEmitMs < 66) return;
     lastDiagEmitMs = nowMs;
-    const m = proceduralEngine ? proceduralEngine.getMorph() : null;
     diagPayload.fps = Math.round(fpsSmooth);
     diagPayload.bass = sBass;
     diagPayload.mid = sMid;
     diagPayload.high = sHigh;
     diagPayload.beat = beatFlux;
     diagPayload.energy = sEnergy;
-    diagPayload.morphX = m ? m[0] : 0;
-    diagPayload.morphY = m ? m[1] : 0;
-    diagPayload.visualEngine = visualEngine;
     diagPayload.mode = resolveRendererModeTag();
     diagPayload.asciiBackend = asciiRenderer.getBackend();
     onDiagnostics(diagPayload);
   }
 
   function maybeTriggerPendingBeatSyncedPreset(nowMs) {
-    if (!pendingPresetSwap || presetLoading || visualEngine !== 'milkdrop' || !bcReady || !bcViz) return;
+    if (!pendingPresetSwap || presetLoading || !bcReady || !bcViz) return;
     const { blendSec, deadlineMs, waitQuiet } = pendingPresetSwap;
     const beatHit = !waitQuiet && beatFlux >= 0.42;
     const quietMoment = waitQuiet && beatFlux < 0.12 && sEnergy < 0.48;
@@ -1468,32 +1386,8 @@ export function createVisualizer({
     const hasSignal = updateAudioBands(dtSec);
     const eff = resolveEffectiveMode();
 
-    if (visualEngine === 'procedural') {
-      if (rawDtSec > 0.002 && rawDtSec < 0.5) {
-        fpsSmooth += 0.12 * (1 / rawDtSec - fpsSmooth);
-      }
-      const eng = ensureProceduralEngine();
-      const zenActive = document.body.classList.contains('zen-active');
-      const srcCanvas = eng.render({
-        dtSec,
-        bass: sBass,
-        mid: sMid,
-        high: sHigh,
-        beat: beatFlux,
-        energy: sEnergy,
-        zenActive,
-        accentRGB: themeRGB,
-        targetCanvas: canvasEl,
-        targetCtx: ctx,
-        blitToTarget: true,
-      });
-
-      if (eff === 'ascii' || eff === 'hybrid') {
-        renderAsciiLayer(eff, dtSec, srcCanvas);
-      }
-    } else if (bcViz && bcReady && !bcFailed) {
+    if (bcViz && bcReady && !bcFailed) {
       maybeTriggerPendingBeatSyncedPreset(nowMs);
-      // Per-station framerate cap (24 FPS nocturne, 28-30 FPS others) modulated by flowSpeed
       const baseFps = Number(activeProfile.targetFps) || 30;
       const targetFps = Math.max(15, Math.min(45, baseFps * flowSpeed));
       const minFrameMs = 1000 / targetFps;
@@ -1533,10 +1427,8 @@ export function createVisualizer({
   function syncLoop() {
     syncBodyModeClasses();
     if (enabled && active && !document.hidden) {
-      if (visualEngine === 'milkdrop' && audioCtx && !bcViz && !bcFailed) {
+      if (audioCtx && !bcViz && !bcFailed) {
         ensureButterchurn();
-      } else if (visualEngine === 'procedural') {
-        ensureProceduralEngine();
       }
       if (rafId === null) {
         refreshColors();
@@ -1621,11 +1513,9 @@ export function createVisualizer({
   return {
     applySettings(s) {
       if (!s || typeof s !== 'object') return;
-      const prevEngine = visualEngine;
       const prevEff = resolveEffectiveMode();
 
       enabled = Boolean(s.visualizer);
-      visualEngine = s.visualEngine === 'procedural' ? 'procedural' : 'milkdrop';
       configuredMode = typeof s.visualMode === 'string' ? s.visualMode : s.asciiFilter === false ? 'fluid' : 'auto';
       flowSpeed =
         typeof s.flowSpeed === 'number' && Number.isFinite(s.flowSpeed)
@@ -1641,40 +1531,25 @@ export function createVisualizer({
       titleCardEnabled = Boolean(s.titleCard);
       userCustomCharset = typeof s.customCharset === 'string' ? s.customCharset.slice(0, 20) : '';
 
-      if (proceduralEngine) {
-        proceduralEngine.setFlowSpeed(flowSpeed);
-      }
-
       if (!titleCardEnabled) {
         hideTitleCard();
       }
 
       syncBodyModeClasses({ snapGlow: true });
       const nextEff = resolveEffectiveMode();
-      const engineChanged = visualEngine !== prevEngine;
-
-      if (engineChanged || nextEff !== prevEff) {
+      if (nextEff !== prevEff) {
         computeVizDimensions();
         syncCanvasModeSize();
       }
       renderEdgeOverlays();
 
-      if (!enabled || visualEngine !== 'milkdrop') {
+      if (!enabled) {
         if (bcViz || bcReady || bcModulePromise) {
           teardownButterchurn();
         }
-      } else if (enabled && visualEngine === 'milkdrop' && audioCtx && !bcViz && !bcFailed) {
+      } else if (audioCtx && !bcViz && !bcFailed) {
         lastBcRenderMs = 0;
         ensureButterchurn();
-      }
-
-      if (enabled && visualEngine === 'procedural') {
-        const eng = ensureProceduralEngine();
-        eng.setFlowSpeed(flowSpeed);
-        eng.resize(vizW, vizH);
-        if (activeStationSlug && engineChanged) {
-          eng.setStation(activeStationSlug, { instant: true });
-        }
       }
 
       notifyRendererState();
@@ -1697,17 +1572,12 @@ export function createVisualizer({
       }
       renderEdgeOverlays();
 
-      if (proceduralEngine || visualEngine === 'procedural') {
-        const eng = ensureProceduralEngine();
-        eng.setStation(nextSlug, { instant: !blend || !changed });
-      }
-
-      if (visualEngine === 'milkdrop' && changed && presetMap) {
+      if (changed && presetMap) {
         pendingPresetSwap = null;
         presetQueue = buildStationPresetQueue(nextSlug);
         presetIndex = 0;
         if (blend && bcReady && bcViz && !bcFailed) {
-          loadNextPreset(activeProfile.blendSec || 3.2);
+          loadNextPreset(activeProfile.blendSec || 3.6);
         }
         restartPresetCycle();
       }
@@ -1715,35 +1585,23 @@ export function createVisualizer({
     },
 
     onTrackChange() {
-      if (!enabled || !active || document.hidden) return;
+      if (!enabled || !active || document.hidden || !bcReady || !bcViz || bcFailed) return;
       const now = performance.now();
-      if (visualEngine === 'procedural') {
-        if (lastMorphChangeMs > 0 && now - lastMorphChangeMs < TRACK_CHANGE_COOLDOWN_MS) {
-          return;
-        }
-        const eng = ensureProceduralEngine();
-        eng.triggerTrackMorph();
-        lastMorphChangeMs = now;
-        notifyRendererState();
+      if (lastPresetChangeMs > 0 && now - lastPresetChangeMs < TRACK_CHANGE_COOLDOWN_MS) {
         return;
       }
-      if (bcReady && bcViz && !bcFailed) {
-        if (lastPresetChangeMs > 0 && now - lastPresetChangeMs < TRACK_CHANGE_COOLDOWN_MS) {
-          return;
-        }
-        scheduleBeatSyncedPresetSwap(Math.min(activeProfile.blendSec || 3.2, 4.2));
-        restartPresetCycle();
-      }
+      // Gentle, musical preset crossfade on track change (3.6s–7.5s)
+      const trackBlend = Math.max(3.6, Math.min((activeProfile.blendSec || 3.6) * 1.25, 7.5));
+      scheduleBeatSyncedPresetSwap(trackBlend);
+      restartPresetCycle();
     },
 
     setEnabled(val) {
       enabled = Boolean(val);
       if (!enabled) {
         teardownButterchurn();
-      } else if (visualEngine === 'milkdrop' && audioCtx && !bcViz && !bcFailed) {
+      } else if (audioCtx && !bcViz && !bcFailed) {
         ensureButterchurn();
-      } else if (visualEngine === 'procedural') {
-        ensureProceduralEngine();
       }
       syncBodyModeClasses();
       renderEdgeOverlays();
@@ -1765,16 +1623,14 @@ export function createVisualizer({
 
       if (analyser) {
         freqData = new Uint8Array(analyser.frequencyBinCount);
-        timeData = new Uint8Array(analyser.fftSize);
         recomputeBandBins();
       } else {
         freqData = null;
-        timeData = null;
       }
 
       if (!audioCtx) {
         teardownButterchurn();
-      } else if (visualEngine === 'milkdrop' && ctxChanged && enabled && !bcFailed) {
+      } else if (ctxChanged && enabled && !bcFailed) {
         ensureButterchurn();
       }
 
@@ -1790,21 +1646,10 @@ export function createVisualizer({
 
     announceTrack,
 
-    morphNow() {
-      if (visualEngine === 'procedural') {
-        const eng = ensureProceduralEngine();
-        const target = eng.morphNow(4.5);
-        lastMorphChangeMs = performance.now();
-        notifyRendererState();
-        return target;
-      }
-      return null;
-    },
-
     nextPreset(blendOverride) {
-      if (visualEngine === 'milkdrop' && bcViz && bcReady && !bcFailed) {
+      if (bcViz && bcReady && !bcFailed) {
         pendingPresetSwap = null;
-        const b = typeof blendOverride === 'number' ? blendOverride : Math.min(activeProfile.blendSec || 2.0, 2.2);
+        const b = typeof blendOverride === 'number' ? blendOverride : Math.min(activeProfile.blendSec || 2.8, 3.2);
         loadNextPreset(b);
         restartPresetCycle();
       }

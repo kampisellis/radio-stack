@@ -265,6 +265,17 @@ body.viz-mode-hybrid #listeners-container {
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: transform 0.16s ease, filter 0.16s ease;
+}
+
+#cover-container.has-cover {
+  cursor: zoom-in;
+}
+
+#cover-container.has-cover:hover,
+#cover-container.has-cover:focus-visible {
+  transform: scale(1.04);
+  filter: brightness(1.08);
 }
 
 #cover-art {
