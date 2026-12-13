@@ -65,6 +65,8 @@
             dontUnpack = true;
             dontBuild = true;
 
+            nativeBuildInputs = [ pkgs.nodejs-slim ];
+
             installPhase = ''
               runHook preInstall
               mkdir -p "$out" tmp/bc tmp/presets
@@ -75,24 +77,87 @@
               sed '/^\/\/# sourceMappingURL=/d' tmp/bc/package/dist/butterchurn.min.js > "$out/butterchurn.min.js"
               sed '/^\/\/# sourceMappingURL=/d' tmp/bc/package/dist/isSupported.min.js > "$out/isSupported.min.js"
 
-              # Wrap pinned WASM-compatible base preset pack (93 presets, EEL/WASM only) as native ESM
-              {
-                printf '%s\n' '/* butterchurn-presets@3.0.0-beta.4 (base pack, WASM EEL) — ESM wrapper */'
-                printf '%s\n' 'const __bcMod = { exports: {} };'
-                printf '%s\n' '(function (module, exports) {'
-                cat tmp/presets/package/dist/base.min.js
-                printf '\n%s\n' '})(__bcMod, __bcMod.exports);'
-                printf '%s\n' 'const __bcPresets = (__bcMod.exports && __bcMod.exports.default) || __bcMod.exports || {};'
-                printf '%s\n' 'export function getPresets() { return __bcPresets; }'
-                printf '%s\n' 'export default { getPresets };'
-              } > "$out/butterchurn-presets.min.js"
+              # Build deterministic custom curated preset pack (only the exclusive station presets from base/extra/md1/nonMinimal)
+              node --input-type=module - "${./frontend/js/preset-pools.js}" "tmp/presets/package/dist" "$out/butterchurn-presets.min.js" <<'EOF'
+              import { readFileSync, writeFileSync } from "node:fs";
+              import { join } from "node:path";
+              import { pathToFileURL } from "node:url";
+              import vm from "node:vm";
 
-              printf '%s\n' 'butterchurn@3.0.0-beta.5+presets@3.0.0-beta.4' > "$out/.stamp"
+              const [poolsPath, distDir, outPath] = process.argv.slice(2);
+              const { STATION_PRESET_POOLS } = await import(pathToFileURL(poolsPath).href);
+
+              const packs = ["base", "extra", "md1", "nonMinimal"];
+              const allPresets = new Map();
+              for (const pack of packs) {
+                const code = readFileSync(join(distDir, pack + ".min.js"), "utf8");
+                const mod = { exports: {} };
+                const ctx = vm.createContext({ module: mod, exports: mod.exports, self: {}, window: {} });
+                vm.runInContext(code, ctx);
+                const obj = (mod.exports && mod.exports.default) || mod.exports || {};
+                for (const [k, v] of Object.entries(obj)) {
+                  if (!allPresets.has(k)) allPresets.set(k, v);
+                }
+              }
+
+              const seen = new Map();
+              const orderedNames = [];
+              for (const [slug, names] of Object.entries(STATION_PRESET_POOLS)) {
+                for (const name of names) {
+                  if (seen.has(name)) {
+                    throw new Error("Duplicate preset across stations: " + name + " (" + seen.get(name) + " & " + slug + ")");
+                  }
+                  const preset = allPresets.get(name);
+                  if (!preset) {
+                    throw new Error("Curated preset not found in pinned tarball: " + name + " (" + slug + ")");
+                  }
+                  const b = preset.baseVals || {};
+                  if (!Object.prototype.hasOwnProperty.call(preset, "init_eqs_eel")) {
+                    throw new Error("Preset is not WASM-compatible (missing init_eqs_eel): " + name);
+                  }
+                  if (Number(b.invert || 0) >= 1 || Number(b.solarize || 0) >= 1 || Number(b.brighten || 0) >= 1 || Number(b.gammaadj ?? 1) > 2.05) {
+                    throw new Error("Preset failed whiteout safety check: " + name);
+                  }
+                  const shaderLen = (preset.warp ? preset.warp.length : 0) + (preset.comp ? preset.comp.length : 0);
+                  if (shaderLen > 4800) {
+                    throw new Error("Preset exceeded 4800-char shader limit (" + shaderLen + "): " + name);
+                  }
+                  seen.set(name, slug);
+                  orderedNames.push(name);
+                }
+              }
+
+              orderedNames.sort();
+              const curated = {};
+              for (const name of orderedNames) {
+                curated[name] = allPresets.get(name);
+              }
+
+              const jsonPayload = JSON.stringify(curated);
+              const bundle = [
+                "/* butterchurn-presets@3.0.0-beta.4 (curated exclusive station pack — " + orderedNames.length + " presets, WASM EEL) */",
+                "const __bcMod = { exports: {} };",
+                "(function (root, factory) {",
+                "  if (typeof module === 'object' && module.exports) module.exports = factory();",
+                "  else root.butterchurnPresets = factory();",
+                "})(typeof self !== 'undefined' ? self : globalThis, function () {",
+                "  return " + jsonPayload + ";",
+                "});",
+                "const __bcPresets = (typeof self !== 'undefined' && self.butterchurnPresets) || globalThis.butterchurnPresets || __bcMod.exports || {};",
+                "export function getPresets() { return __bcPresets; }",
+                "export default { getPresets };",
+                "",
+              ].join("\n");
+
+              writeFileSync(outPath, bundle, "utf8");
+              EOF
+
+              printf '%s\n' 'butterchurn@3.0.0-beta.5+curated-120-v1' > "$out/.stamp"
               runHook postInstall
             '';
 
             meta = with pkgs.lib; {
-              description = "Pinned Butterchurn WASM ESM bundle and base preset pack";
+              description = "Pinned Butterchurn WASM ESM bundle and curated exclusive preset pack";
               license = licenses.mit;
               platforms = platforms.all;
             };

@@ -2,15 +2,16 @@
 
 import { isTouchDevice } from './settings.js';
 import { createAsciiRenderer } from './ascii-gpu.js';
+import { STATION_PRESET_POOLS } from './preset-pools.js';
 
 const TITLE_CARD_DURATION_MS = 7800;
 const ASCII_BANNER_FADE_IN_MS = 1400;
 const ASCII_BANNER_HOLD_MS = 5400;
 const ASCII_BANNER_FADE_OUT_MS = 2400;
 const ASCII_BANNER_TOTAL_MS = ASCII_BANNER_FADE_IN_MS + ASCII_BANNER_HOLD_MS + ASCII_BANNER_FADE_OUT_MS;
-const TRACK_CHANGE_COOLDOWN_MS = 20000;
-const BEAT_SYNC_WINDOW_MS = 3500;
-const RECENT_PRESET_MEMORY = 12;
+const TRACK_CHANGE_COOLDOWN_MS = 12000;
+const BEAT_SYNC_WINDOW_MS = 2500;
+const RECENT_PRESET_MEMORY = 15;
 const MAX_PRESET_SHADER_CHARS = 4800;
 const FALLBACK_CHARSET = ' .:-=+*#%@';
 
@@ -19,8 +20,8 @@ const BLOCKED_PRESETS = new Set([
   'Flexi + Martin - astral projection',
 ]);
 
-// Station-curated visual & audio-reactivity profiles (16-19 verified lightweight <=4.8k shader presets per station,
-// zero whiteout/heavy presets, tailored EQ shaping, headroom analysisGain, 2-tone palette harmony, 13-14.5px GPU ASCII).
+// Station-curated visual & audio-reactivity profiles (20 exclusive lightweight presets per station, 0 overlaps,
+// frequent smooth beat-synced cycling, tailored EQ/headroom, 2-tone palette harmony, 13-14.5px GPU ASCII).
 export const STATION_VISUAL_PROFILES = {
   riot: {
     label: 'RIOT',
@@ -29,8 +30,8 @@ export const STATION_VISUAL_PROFILES = {
     zenGlow: 0.24,
     asciiFontSize: 14.5,
     targetFps: 30,
-    cycleMs: 38000,
-    blendSec: 2.4,
+    cycleMs: 18000,
+    blendSec: 2.0,
     beatSyncWaitQuiet: false,
     charset: ' .:-=+*#%@',
     colorMix: 0.34,
@@ -39,82 +40,50 @@ export const STATION_VISUAL_PROFILES = {
     analysisEQ: { type: 'peaking', frequency: 1100, Q: 0.9, gain: 4.5 },
     bandWeights: { bass: 0.48, mid: 0.42, high: 0.1 },
     kickMix: { sub: 0.62, mid: 0.38 },
+    kickSensitivity: 1.05,
+    beatFloor: 0.036,
     attack: 0.68,
     release: 0.2,
     contrast: 1.24,
     blackFloor: 0.13,
     gamma: 0.88,
     highlightKnee: 0.3,
-    kickZoom: 0.028,
-    sparkleStrength: 0.55,
+    react: [0.038, 0.04, 0.0, 0.0],
+    sparkleStrength: 0.58,
     avoidMuddyRed: false,
     remixModes: [0, 1],
-    presets: [
-      'Cope - The Neverending Explosion of Red Liquid Fire',
-      'martin - chain breaker',
-      'martin - witchcraft reloaded',
-      'sawtooth grin roam',
-      '_Rovastar + Geiss - Hurricane Nightmare (Posterize Mix)',
-      'Aderrasi - Storm of the Eye (Thunder) - mash0000 - quasi pseudo meta concentrics',
-      'shifter - liquid circuitry - conjugoth',
-      'AdamFx 2 Geiss, Zylot and Flexi - Reaction Diffusion 3 (Overload Mix 2) EATIT4 hypno',
-      'LuxXx - Play v3 (the war within all of us)',
-      'gunthry is out back bloodying up the pine trees - adm atomising (v) the disintigrate (n)',
-      'suksma - ed geining hateops - squeakers',
-      'Flexi - smashing fractals [acid etching mix]',
-      'Martin - acid wiring',
-      '_Geiss - Artifact 01',
-      'Hexcollie, Pieturp, Orb, Flexi, Geiss n Demon Lord - Premeditative Urination Clause',
-      'Flexi, fishbrain, Geiss + Martin - tokamak witchery',
-      'flexi + fishbrain - neon mindblob grafitti',
-    ],
+    presets: STATION_PRESET_POOLS.riot,
   },
   fuzz: {
     label: 'FUZZ',
     defaultMode: 'hybrid',
     hybridGlow: 0.2,
     zenGlow: 0.34,
-    asciiFontSize: 14,
-    targetFps: 29,
-    cycleMs: 52000,
-    blendSec: 6.5,
+    asciiFontSize: 13.5,
+    targetFps: 28,
+    cycleMs: 26000,
+    blendSec: 6.0,
     beatSyncWaitQuiet: false,
     charset: " .':~^*oO8@",
     colorMix: 0.54,
     secondaryRGB: [224, 62, 168],
-    analysisGain: 0.58,
-    analysisEQ: { type: 'peaking', frequency: 750, Q: 0.8, gain: 4.0 },
+    analysisGain: 0.6,
+    analysisEQ: { type: 'peaking', frequency: 720, Q: 0.8, gain: 4.5 },
     bandWeights: { bass: 0.44, mid: 0.48, high: 0.08 },
     kickMix: { sub: 0.68, mid: 0.32 },
+    kickSensitivity: 1.18,
+    beatFloor: 0.032,
     attack: 0.34,
     release: 0.09,
-    contrast: 1.15,
+    contrast: 1.16,
     blackFloor: 0.12,
     gamma: 0.86,
     highlightKnee: 0.28,
-    kickZoom: 0.015,
-    sparkleStrength: 0.35,
+    react: [0.016, 0.26, 0.0, 0.05],
+    sparkleStrength: 0.38,
     avoidMuddyRed: false,
     remixModes: [0, 1, 3],
-    presets: [
-      '_Geiss - Desert Rose 2',
-      'Phat+fiShbRaiN+Eo.S_Mandala_Chasers_remix',
-      'ORB - Waaa',
-      'Zylot - Paint Spill (Music Reactive Paint Mix)',
-      'suksma - Rovastar - Sunflower Passion (Enlightment Mix)_Phat_edit + flexi und martin shaders - circumflex in character classes in regular expression',
-      'flexi - swing out on the spiral',
-      'Rovastar - Oozing Resistance',
-      'Geiss - Reaction Diffusion 2',
-      "TonyMilkdrop - Magellan's Nebula [Flexi - you enter first + multiverse]",
-      'Flexi - alien fish pond',
-      'cope + martin - mother-of-pearl',
-      'Flexi + Martin - cascading decay swing',
-      'Flexi, fishbrain, Geiss + Martin - tokamak witchery',
-      'Geiss - Thumb Drum',
-      'Aderrasi + Geiss - Airhandler (Kali Mix) - Canvas Mix',
-      'Aderrasi - Potion of Spirits',
-      'martin - mucus cervix',
-    ],
+    presets: STATION_PRESET_POOLS.fuzz,
   },
   pulse: {
     label: 'PULSE',
@@ -123,8 +92,8 @@ export const STATION_VISUAL_PROFILES = {
     zenGlow: 0.44,
     asciiFontSize: 13,
     targetFps: 30,
-    cycleMs: 48000,
-    blendSec: 4.2,
+    cycleMs: 24000,
+    blendSec: 5.0,
     beatSyncWaitQuiet: false,
     charset: ' .,:;+=xX#%@',
     colorMix: 0.56,
@@ -133,37 +102,19 @@ export const STATION_VISUAL_PROFILES = {
     analysisEQ: { type: 'lowshelf', frequency: 120, Q: 0.8, gain: 4.5 },
     bandWeights: { bass: 0.62, mid: 0.14, high: 0.24 },
     kickMix: { sub: 0.88, mid: 0.12 },
+    kickSensitivity: 1.05,
+    beatFloor: 0.036,
     attack: 0.72,
     release: 0.22,
     contrast: 1.2,
     blackFloor: 0.12,
     gamma: 0.86,
     highlightKnee: 0.28,
-    kickZoom: 0.025,
-    sparkleStrength: 0.65,
+    react: [0.034, 0.06, 0.0, 0.0],
+    sparkleStrength: 0.68,
     avoidMuddyRed: true,
     remixModes: [0, 1, 2, 3],
-    presets: [
-      'Rovastar + Loadus + Geiss - FractalDrop (Triple Mix)',
-      'martin - reflections on black tiles',
-      'martin - disco mix 4',
-      'martin [shadow harlequins shape code] - fata morgana',
-      'martin - glass corridor',
-      'martin + flexi - diamond cutter [prismaticvortex.com] - camille - i wish i wish i wish i was constrained',
-      'martin - fruit machine',
-      'Martin - acid wiring',
-      'Martin - liquid arrows',
-      'Flexi - smashing fractals [acid etching mix]',
-      'flexi - what is the matrix',
-      'Flexi - infused with the spiral',
-      'Flexi + amandio c - piercing 05 - Kopie (2) - Kopie',
-      'MilkDrop2077.R002',
-      'Geiss - Spiral Artifact',
-      'yin - 393 - Artificial Inspiration (music driven - outward)',
-      'Halfbreak - Light of Breakers',
-      'Milk Artist At our Best - FED - SlowFast Ft AdamFX n Martin - HD CosmoFX',
-      'suksma - vector exp 1 - couldn′t not',
-    ],
+    presets: STATION_PRESET_POOLS.pulse,
   },
   nocturne: {
     label: 'NOCTURNE',
@@ -172,44 +123,29 @@ export const STATION_VISUAL_PROFILES = {
     zenGlow: 0.3,
     asciiFontSize: 13.5,
     targetFps: 24,
-    cycleMs: 64000,
-    blendSec: 8.5,
+    cycleMs: 30000,
+    blendSec: 7.5,
     beatSyncWaitQuiet: true,
     charset: ' .,:;-~=+*',
     colorMix: 0.36,
     secondaryRGB: [158, 92, 255],
-    analysisGain: 0.62,
-    analysisEQ: { type: 'lowpass', frequency: 2400, Q: 0.7, gain: 0 },
+    analysisGain: 0.66,
+    analysisEQ: { type: 'lowpass', frequency: 2200, Q: 0.75, gain: 0 },
     bandWeights: { bass: 0.66, mid: 0.24, high: 0.1 },
-    kickMix: { sub: 0.85, mid: 0.15 },
-    attack: 0.2,
-    release: 0.06,
+    kickMix: { sub: 0.82, mid: 0.18 },
+    kickSensitivity: 1.38,
+    beatFloor: 0.022,
+    attack: 0.24,
+    release: 0.07,
     contrast: 1.08,
     blackFloor: 0.16,
     gamma: 0.94,
     highlightKnee: 0.34,
-    kickZoom: 0.006,
-    sparkleStrength: 0.22,
+    react: [0.008, 0.08, 0.0, 0.18],
+    sparkleStrength: 0.36,
     avoidMuddyRed: false,
     remixModes: [0, 3],
-    presets: [
-      '_Aderrasi - Wanderer in Curved Space - mash0000 - faclempt kibitzing meshuggana schmaltz (Geiss color mix)',
-      'Zylot - Star Ornament',
-      'Zylot - True Visionary (Final Mix)',
-      'shifter - dark tides bdrv mix 2',
-      'shifter - escape (sigur ros)',
-      'martin - angel flight',
-      'martin - stormy sea (2010 update)',
-      'Flexi - truly soft piece of software - this is generic texturing (Jelly) ',
-      'Eo.S. + Zylot - skylight (Stained Glass Majesty mix)',
-      'cope + martin - mother-of-pearl',
-      "TonyMilkdrop - Magellan's Nebula [Flexi - you enter first + multiverse]",
-      'Aderrasi - Potion of Spirits',
-      'flexi - mom, why the sky looks different today',
-      '_Geiss - untitled',
-      'Flexi + Martin - cascading decay swing',
-      'high-altitude basket unraveling - singh grooves nitrogen argon nz+',
-    ],
+    presets: STATION_PRESET_POOLS.nocturne,
   },
   groove: {
     label: 'GROOVE',
@@ -217,45 +153,30 @@ export const STATION_VISUAL_PROFILES = {
     hybridGlow: 0.2,
     zenGlow: 0.32,
     asciiFontSize: 14,
-    targetFps: 28,
-    cycleMs: 48000,
+    targetFps: 25,
+    cycleMs: 26000,
     blendSec: 5.5,
     beatSyncWaitQuiet: false,
     charset: ' .~-=+*#%@',
     colorMix: 0.52,
     secondaryRGB: [44, 214, 102],
-    analysisGain: 0.6,
-    analysisEQ: { type: 'lowshelf', frequency: 130, Q: 0.7, gain: 4.5 },
+    analysisGain: 0.64,
+    analysisEQ: { type: 'lowshelf', frequency: 125, Q: 0.75, gain: 5.2 },
     bandWeights: { bass: 0.66, mid: 0.24, high: 0.1 },
-    kickMix: { sub: 0.86, mid: 0.14 },
-    attack: 0.3,
-    release: 0.1,
-    contrast: 1.12,
+    kickMix: { sub: 0.84, mid: 0.16 },
+    kickSensitivity: 1.28,
+    beatFloor: 0.026,
+    attack: 0.34,
+    release: 0.11,
+    contrast: 1.13,
     blackFloor: 0.12,
     gamma: 0.88,
     highlightKnee: 0.28,
-    kickZoom: 0.019,
-    sparkleStrength: 0.35,
+    react: [0.018, 0.16, 0.016, 0.06],
+    sparkleStrength: 0.4,
     avoidMuddyRed: false,
     remixModes: [0, 1, 3],
-    presets: [
-      'martin - another kind of groove',
-      'Flexi - mindblob [shiny mix]',
-      'Geiss, Flexi + Stahlregen - Thumbdrum Tokamak [crossfiring aftermath jelly mashup]',
-      'Zylot - Paint Spill (Music Reactive Paint Mix)',
-      'Flexi - truly soft piece of software - this is generic texturing (Jelly) ',
-      'Rovastar - Oozing Resistance',
-      'flexi - swing out on the spiral',
-      'Flexi + stahlregen - jelly showoff parade',
-      'flexi - bouncing balls [double mindblob neon mix]',
-      'Flexi - alien fish pond',
-      'Geiss - Thumb Drum',
-      'Phat+fiShbRaiN+Eo.S_Mandala_Chasers_remix',
-      'Flexi, martin + geiss - dedicated to the sherwin maxawow',
-      '_Geiss - Desert Rose 2',
-      'ORB - Waaa',
-      'cope + martin - mother-of-pearl',
-    ],
+    presets: STATION_PRESET_POOLS.groove,
   },
   asphalt: {
     label: 'ASPHALT',
@@ -264,44 +185,29 @@ export const STATION_VISUAL_PROFILES = {
     zenGlow: 0.26,
     asciiFontSize: 14.5,
     targetFps: 30,
-    cycleMs: 42000,
-    blendSec: 2.8,
+    cycleMs: 20000,
+    blendSec: 2.2,
     beatSyncWaitQuiet: false,
     charset: ' .,:;+=xX$#@',
     colorMix: 0.42,
     secondaryRGB: [68, 220, 255],
     analysisGain: 0.56,
-    analysisEQ: { type: 'lowshelf', frequency: 110, Q: 0.9, gain: 5.0 },
+    analysisEQ: { type: 'lowshelf', frequency: 105, Q: 0.9, gain: 5.2 },
     bandWeights: { bass: 0.58, mid: 0.28, high: 0.14 },
     kickMix: { sub: 0.82, mid: 0.18 },
+    kickSensitivity: 1.08,
+    beatFloor: 0.034,
     attack: 0.64,
     release: 0.2,
     contrast: 1.22,
     blackFloor: 0.13,
     gamma: 0.88,
     highlightKnee: 0.3,
-    kickZoom: 0.028,
-    sparkleStrength: 0.58,
+    react: [0.036, 0.05, 0.008, 0.0],
+    sparkleStrength: 0.62,
     avoidMuddyRed: false,
     remixModes: [0, 1],
-    presets: [
-      'flexi + geiss - pogo cubes vs. tokamak vs. game of life [stahls jelly 4.5 finish]',
-      'martin - reflections on black tiles',
-      'suksma - Hexcollie - Julian Carnival - shimmy dumb grid',
-      'suksma - heretical crosscut playpen',
-      'Unchained - Rewop',
-      '_Mig_049',
-      '_Mig_085',
-      'flexi - patternton, district of media, capitol of the united abstractions of fractopia',
-      'flexi - what is the matrix',
-      'flexi + fishbrain - neon mindblob grafitti',
-      'MilkDrop2077.R002',
-      'martin - glass corridor',
-      'Martin - liquid arrows',
-      'Geiss - Spiral Artifact',
-      'suksma - vector exp 1 - couldn′t not',
-      'Halfbreak - Light of Breakers',
-    ],
+    presets: STATION_PRESET_POOLS.asphalt,
   },
 };
 
@@ -312,7 +218,7 @@ const DEFAULT_VISUAL_PROFILE = {
   zenGlow: 0.28,
   asciiFontSize: 14,
   targetFps: 30,
-  cycleMs: 44000,
+  cycleMs: 24000,
   blendSec: 3.6,
   beatSyncWaitQuiet: false,
   charset: FALLBACK_CHARSET,
@@ -322,13 +228,15 @@ const DEFAULT_VISUAL_PROFILE = {
   analysisEQ: { type: 'lowshelf', frequency: 120, Q: 0.8, gain: 3.5 },
   bandWeights: { bass: 0.54, mid: 0.32, high: 0.14 },
   kickMix: { sub: 0.78, mid: 0.22 },
+  kickSensitivity: 1.1,
+  beatFloor: 0.034,
   attack: 0.48,
   release: 0.14,
   contrast: 1.15,
   blackFloor: 0.12,
   gamma: 0.88,
   highlightKnee: 0.28,
-  kickZoom: 0.018,
+  react: [0.02, 0.08, 0.0, 0.04],
   sparkleStrength: 0.45,
   avoidMuddyRed: false,
   remixModes: [0, 1],
@@ -817,7 +725,7 @@ export function createVisualizer({
   function restartPresetCycle() {
     stopPresetCycle();
     if (!bcReady || !bcViz || bcFailed) return;
-    const cycleMs = Math.max(18000, Number(activeProfile.cycleMs) || 46000);
+    const cycleMs = Math.max(12000, Number(activeProfile.cycleMs) || 24000);
     presetCycleTimer = window.setInterval(() => {
       if (enabled && active && !document.hidden && bcReady && bcViz) {
         scheduleBeatSyncedPresetSwap(activeProfile.blendSec || 3.6);
@@ -1077,17 +985,19 @@ export function createVisualizer({
     }
 
     const km = activeProfile.kickMix || DEFAULT_VISUAL_PROFILE.kickMix;
+    const kickSens = Number(activeProfile.kickSensitivity) || 1.1;
+    const beatFloor = Number(activeProfile.beatFloor) || 0.034;
     const kickRaw = km.sub * rawSubBass + km.mid * rawMid;
     const onset = Math.max(0, kickRaw - prevKickRaw);
     prevKickRaw = kickRaw;
 
-    const shortAlpha = 1 - Math.exp(-dt / 0.32);
+    const shortAlpha = 1 - Math.exp(-dt / 0.34);
     shortKickAvg += (kickRaw - shortKickAvg) * shortAlpha;
-    const deltaAboveAvg = Math.max(0, kickRaw - shortKickAvg * 1.04);
-    const rawFlux = onset * 1.55 + deltaAboveAvg * 1.9;
+    const deltaAboveAvg = Math.max(0, kickRaw - shortKickAvg * 1.03);
+    const rawFlux = (onset * 1.6 + deltaAboveAvg * 2.0) * kickSens;
 
-    const peakAlpha = rawFlux > kickPeakTrack ? 1 - Math.exp(-dt / 0.08) : 1 - Math.exp(-dt / 2.4);
-    kickPeakTrack = Math.max(0.042, kickPeakTrack + (rawFlux - kickPeakTrack) * peakAlpha);
+    const peakAlpha = rawFlux > kickPeakTrack ? 1 - Math.exp(-dt / 0.08) : 1 - Math.exp(-dt / 2.2);
+    kickPeakTrack = Math.max(beatFloor, kickPeakTrack + (rawFlux - kickPeakTrack) * peakAlpha);
     const normBeat = Math.max(0, Math.min(1, rawFlux / kickPeakTrack));
 
     updateBandAgc(rawBass, agcBassFloor, agcBassPeak, 0.065, dt, agcScratch, 0);
@@ -1316,7 +1226,7 @@ export function createVisualizer({
       high: sHigh,
       beat: beatFlux,
       energy: sEnergy,
-      kickZoom: Number(activeProfile.kickZoom) || 0.018,
+      react: activeProfile.react || DEFAULT_VISUAL_PROFILE.react,
       remix: activeRemix,
       bannerCanvas: bKey ? bannerCanvas : null,
       bannerKey: bKey,
@@ -1354,8 +1264,8 @@ export function createVisualizer({
   function maybeTriggerPendingBeatSyncedPreset(nowMs) {
     if (!pendingPresetSwap || presetLoading || !bcReady || !bcViz) return;
     const { blendSec, deadlineMs, waitQuiet } = pendingPresetSwap;
-    const beatHit = !waitQuiet && beatFlux >= 0.42;
-    const quietMoment = waitQuiet && beatFlux < 0.12 && sEnergy < 0.48;
+    const beatHit = !waitQuiet && beatFlux >= 0.36;
+    const quietMoment = waitQuiet && beatFlux < 0.14 && sEnergy < 0.5;
     const expired = nowMs >= deadlineMs;
     if (beatHit || quietMoment || expired) {
       pendingPresetSwap = null;

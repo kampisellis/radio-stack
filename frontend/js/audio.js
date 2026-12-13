@@ -246,8 +246,8 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
       audioCtx = new Ctx();
       analyserNode = audioCtx.createAnalyser();
       analyserNode.fftSize = 512;
-      // Lower smoothing preserves punchy kick/snare transients for beat onset detection
-      analyserNode.smoothingTimeConstant = 0.45;
+      // Lower smoothing preserves punchy kick/snare & soft lo-fi/dub transients for onset detection
+      analyserNode.smoothingTimeConstant = 0.42;
 
       analysisFilterNode = audioCtx.createBiquadFilter();
       applyEQParamsToNode(analysisFilterNode, currentAnalysisEQ);

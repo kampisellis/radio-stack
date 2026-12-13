@@ -46,7 +46,7 @@ uniform float u_mid;
 uniform float u_high;
 uniform float u_beat;
 uniform float u_energy;
-uniform float u_kickZoom;
+uniform vec4 u_react; // x: kickZoom, y: swellStrength, z: elasticBounceY, w: calmBreathGlow
 uniform vec4 u_remix; // x: mirrorMode (0..3), y: secondaryBias (-0.25..0.25), z: flipY (0/1), w: sparkleStrength
 uniform float u_bannerAlpha;
 
@@ -84,9 +84,12 @@ vec3 hsv2rgb(vec3 hsv) {
 }
 
 vec2 applyRemixUV(vec2 uv) {
-  // Subtle kick-synced breathing zoom around screen center (locks visuals to musical pulse)
-  float zoom = 1.0 - u_kickZoom * (u_beat * 0.68 + u_bass * 0.32);
+  // Per-station expressive motion: kick breathing zoom + elastic sub-bass bounce (groove) + soft radial swell (fuzz)
+  float kickDrive = u_beat * 0.72 + u_bass * 0.28;
+  float swellDrive = u_react.y * (u_bass * 0.55 + u_mid * 0.45) * 0.045;
+  float zoom = 1.0 - u_react.x * kickDrive - swellDrive;
   vec2 p = (uv - 0.5) * zoom + 0.5;
+  p.y += u_react.z * (u_bass * 0.65 + u_beat * 0.35);
 
   if (u_remix.z > 0.5) {
     p.y = 1.0 - p.y;
@@ -186,12 +189,14 @@ void main() {
       outS = clamp(max(srcHsv.y * 0.88, max(accHsv.y, secHsv.y) * (0.58 + 0.42 * themeWeight)), 0.0, 1.0);
     }
 
-    // Gentle beat flare + hi-hat sparkle on the brightest symbols (never strobing)
-    float highSparkle = smoothstep(0.68, 0.98, val) * u_high * u_remix.w;
-    float beatLift = u_beat * 0.18 + u_energy * 0.08;
-    float outV = clamp(max(srcHsv.z, 0.22) * (0.74 + beatLift) + highSparkle * 0.22, 0.0, 1.0);
+    // Per-station expressive luminosity & hi-hat sparkle (controlled, zero strobing or whiteout)
+    float highSparkle = smoothstep(0.64, 0.98, val) * u_high * u_remix.w;
+    float swellLift = u_react.y * (u_bass * 0.55 + u_mid * 0.45) * 0.22;
+    float calmBreath = u_react.w * (u_bass * 0.7 + u_energy * 0.3);
+    float beatLift = u_beat * 0.22 + u_energy * 0.08 + swellLift + calmBreath;
+    float outV = clamp(max(srcHsv.z, 0.2) * (0.72 + beatLift) + highSparkle * 0.26, 0.0, 1.0);
     glyphCol = hsv2rgb(vec3(outH, outS, outV));
-    glyphCol = mix(glyphCol, vec3(1.0), highSparkle * 0.28 + smoothstep(0.76, 0.98, val) * u_beat * 0.14);
+    glyphCol = mix(glyphCol, vec3(1.0), highSparkle * 0.32 + smoothstep(0.74, 0.98, val) * u_beat * 0.16);
   }
 
   // Sample pre-rendered monospace glyph atlas
@@ -350,7 +355,7 @@ export function createAsciiRenderer(asciiEl) {
       u_high: gl.getUniformLocation(program, 'u_high'),
       u_beat: gl.getUniformLocation(program, 'u_beat'),
       u_energy: gl.getUniformLocation(program, 'u_energy'),
-      u_kickZoom: gl.getUniformLocation(program, 'u_kickZoom'),
+      u_react: gl.getUniformLocation(program, 'u_react'),
       u_remix: gl.getUniformLocation(program, 'u_remix'),
       u_bannerAlpha: gl.getUniformLocation(program, 'u_bannerAlpha'),
     };
@@ -594,7 +599,7 @@ export function createAsciiRenderer(asciiEl) {
     high,
     beat,
     energy,
-    kickZoom,
+    react,
     remix,
     bannerCanvas,
     bannerKey,
@@ -657,7 +662,7 @@ export function createAsciiRenderer(asciiEl) {
       gl.uniform1f(u.u_high, high);
       gl.uniform1f(u.u_beat, beat);
       gl.uniform1f(u.u_energy, energy);
-      gl.uniform1f(u.u_kickZoom, kickZoom);
+      gl.uniform4f(u.u_react, react[0], react[1], react[2], react[3]);
       gl.uniform4f(u.u_remix, remix[0], remix[1], remix[2], remix[3]);
       gl.uniform1f(u.u_bannerAlpha, bannerAlpha);
 
