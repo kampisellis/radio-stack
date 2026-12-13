@@ -249,7 +249,7 @@ export function initAboutModal({ onSelectStation, onVisualizerToggle }) {
 
   function syncSettingsInputs(s) {
     if (setVisualizer) setVisualizer.checked = s.visualizer;
-    if (setVisualEngine) setVisualEngine.value = s.visualEngine || 'procedural';
+    if (setVisualEngine) setVisualEngine.value = s.visualEngine || 'milkdrop';
     if (setVisualMode) setVisualMode.value = s.visualMode || 'auto';
     if (setEdges) setEdges.checked = s.asciiContours;
     if (setTitleCard) setTitleCard.checked = s.titleCard;

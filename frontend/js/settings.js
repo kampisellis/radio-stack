@@ -1,6 +1,7 @@
 /* settings.js — persisted user preferences + device capability detection */
 
-const SETTINGS_KEY = 'radio_settings_v5';
+const SETTINGS_KEY = 'radio_settings_v6';
+const LEGACY_V5_KEY = 'radio_settings_v5';
 const LEGACY_V4_KEY = 'radio_settings_v4';
 const LEGACY_V3_KEY = 'radio_settings_v3';
 const LEGACY_V2_KEY = 'radio_settings_v2';
@@ -8,7 +9,7 @@ const LEGACY_V1_KEY = 'radio_settings_v1';
 const LEGACY_DEFAULT_CHARSET = ' .:-=+*#%@';
 const LEGACY_DEFAULT_RESOLUTION = 10;
 const VALID_VISUAL_MODES = new Set(['auto', 'ascii', 'hybrid', 'fluid']);
-const VALID_VISUAL_ENGINES = new Set(['procedural', 'milkdrop']);
+const VALID_VISUAL_ENGINES = new Set(['milkdrop', 'procedural']);
 
 export function isTouchDevice() {
   if (typeof window === 'undefined') return false;
@@ -27,7 +28,7 @@ export function getDefaultSettings() {
   const touch = isTouchDevice();
   return {
     visualizer: true,
-    visualEngine: 'procedural',
+    visualEngine: 'milkdrop',
     visualMode: 'auto',
     flowSpeed: 1.0,
     hybridGlow: null,
@@ -58,7 +59,7 @@ function sanitizeVisualEngine(rawEngine) {
   if (typeof rawEngine === 'string' && VALID_VISUAL_ENGINES.has(rawEngine)) {
     return rawEngine;
   }
-  return 'procedural';
+  return 'milkdrop';
 }
 
 function sanitizeFlowSpeed(rawVal) {
@@ -88,7 +89,7 @@ function sanitizeAsciiResolution(rawVal) {
   if (rawVal === null || rawVal === undefined || rawVal === '') return null;
   const n = Number(rawVal);
   if (!Number.isFinite(n)) return null;
-  return Math.round(Math.min(32, Math.max(4, n)) * 2) / 2;
+  return Math.round(Math.min(32, Math.max(6, n)) * 2) / 2;
 }
 
 function sanitizeSettings(raw) {
@@ -137,14 +138,27 @@ function loadSettings() {
     if (raw) {
       return sanitizeSettings(JSON.parse(raw));
     }
-    // Migrate v4 preferences cleanly into v5 (introducing visualEngine: 'procedural' default + flowSpeed: 1.0 while preserving all existing preferences)
+    // Migrate v5 preferences cleanly into v6 (making Butterchurn WASM + GPU ASCII default while keeping all user preferences)
+    const v5Raw = window.localStorage.getItem(LEGACY_V5_KEY);
+    if (v5Raw) {
+      const legacy = JSON.parse(v5Raw);
+      if (legacy && typeof legacy === 'object') {
+        const migrated = sanitizeSettings({
+          ...legacy,
+          visualEngine: 'milkdrop',
+        });
+        persistSettings(migrated);
+        return migrated;
+      }
+    }
+    // Migrate v4 preferences cleanly into v6
     const v4Raw = window.localStorage.getItem(LEGACY_V4_KEY);
     if (v4Raw) {
       const legacy = JSON.parse(v4Raw);
       if (legacy && typeof legacy === 'object') {
         const migrated = sanitizeSettings({
           ...legacy,
-          visualEngine: 'procedural',
+          visualEngine: 'milkdrop',
           flowSpeed: 1.0,
         });
         persistSettings(migrated);
@@ -234,6 +248,7 @@ export function resetSettings() {
   currentSettings = getDefaultSettings();
   try {
     window.localStorage.removeItem(SETTINGS_KEY);
+    window.localStorage.removeItem(LEGACY_V5_KEY);
     window.localStorage.removeItem(LEGACY_V4_KEY);
     window.localStorage.removeItem(LEGACY_V3_KEY);
     window.localStorage.removeItem(LEGACY_V2_KEY);

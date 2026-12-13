@@ -352,8 +352,8 @@
               <label class="setting-row">
                 <span class="setting-name">visual_engine :</span>
                 <select id="set-visual-engine" aria-label="Visual render engine">
-                  <option value="procedural">procedural (WebGL2 — default)</option>
-                  <option value="milkdrop">milkdrop (Butterchurn WASM)</option>
+                  <option value="milkdrop">milkdrop (Butterchurn WASM — default)</option>
+                  <option value="procedural">procedural (lightweight WebGL2 shaders)</option>
                 </select>
               </label>
               <label class="setting-row">
@@ -380,10 +380,9 @@
                 <input type="text" id="set-charset" placeholder="auto (station default)" maxlength="20" spellcheck="false" />
               </label>
               <p class="setting-note">
-                Default <strong>procedural</strong> engine runs lightweight station-signature WebGL2 shaders with smooth organic
-                evolution; optional <strong>milkdrop</strong> mode lazily loads Butterchurn WASM (30 FPS cap). In
-                <strong>auto</strong> mode each station uses its own charset, grid density, and render mode (PULSE/FUZZ/NOCTURNE/GROOVE
-                in hybrid on desktop with Zen Mode glow boost, RIOT/ASPHALT in pure ASCII). Disabling visualizer detaches Web Audio.
+                Default <strong>milkdrop</strong> engine runs station-curated Butterchurn WASM pools (20–24 presets per station,
+                beat-synced transitions, 24–30 FPS flow cap) filtered through a GPU WebGL2 glyph-atlas ASCII shader; optional
+                <strong>procedural</strong> mode runs 6 custom single-pass shaders. Disabling visualizer detaches Web Audio.
               </p>
             </div>
 
@@ -596,8 +595,8 @@
         <div class="dev-row">
           <span>engine</span>
           <div class="dev-engine-toggle" role="group" aria-label="Visual engine">
-            <button type="button" id="dev-engine-procedural" class="dev-engine-btn" aria-pressed="true">PROCEDURAL</button>
-            <button type="button" id="dev-engine-milkdrop" class="dev-engine-btn" aria-pressed="false">MILKDROP</button>
+            <button type="button" id="dev-engine-milkdrop" class="dev-engine-btn" aria-pressed="true">MILKDROP</button>
+            <button type="button" id="dev-engine-procedural" class="dev-engine-btn" aria-pressed="false">PROCEDURAL</button>
           </div>
         </div>
         <label class="dev-row">
@@ -624,9 +623,9 @@
           </span>
         </label>
         <label class="dev-row">
-          <span>resolution (4-32)</span>
+          <span>resolution (6-32)</span>
           <span class="dev-range-wrap">
-            <input type="range" id="dev-ascii-res" min="4" max="32" step="0.5" value="9.5" />
+            <input type="range" id="dev-ascii-res" min="6" max="32" step="0.5" value="14" />
             <span id="dev-ascii-res-val" class="dev-range-val">auto</span>
           </span>
         </label>
@@ -644,9 +643,9 @@
           <input type="text" id="dev-edge-text" class="dev-text-input" maxlength="64" spellcheck="false" value="│░▒▓█▓▒░│" />
         </label>
         <div class="dev-actions">
-          <button type="button" id="dev-morph-now" class="dev-btn">[ MORPH NOW ]</button>
-          <button type="button" id="dev-next-preset" class="dev-btn" hidden>[ NEXT PRESET ]</button>
-          <button type="button" id="dev-copy-preset" class="dev-btn" hidden>[ COPY PRESET ]</button>
+          <button type="button" id="dev-morph-now" class="dev-btn" hidden>[ MORPH NOW ]</button>
+          <button type="button" id="dev-next-preset" class="dev-btn">[ NEXT PRESET ]</button>
+          <button type="button" id="dev-copy-preset" class="dev-btn">[ COPY PRESET ]</button>
         </div>
       </section>
     </div>

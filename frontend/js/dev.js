@@ -123,7 +123,7 @@ export function initDevMenu({ onThemeChanged, onNextPreset, onMorphNow }) {
   function syncVisualInputs(s) {
     const st = getCurrentStation();
     const profile = getStationVisualProfile(st ? st.slug : '');
-    const engine = s.visualEngine === 'milkdrop' ? 'milkdrop' : 'procedural';
+    const engine = s.visualEngine === 'procedural' ? 'procedural' : 'milkdrop';
     const isProc = engine === 'procedural';
 
     if (engineProcBtn) {
@@ -154,7 +154,7 @@ export function initDevMenu({ onThemeChanged, onNextPreset, onMorphNow }) {
     }
 
     const hasResOverride = typeof s.asciiResolution === 'number' && Number.isFinite(s.asciiResolution);
-    const displayRes = hasResOverride ? s.asciiResolution : profile.asciiFontSize || 9.5;
+    const displayRes = hasResOverride ? s.asciiResolution : profile.asciiFontSize || 14;
     if (asciiResInput) asciiResInput.value = String(displayRes);
     if (asciiResVal) asciiResVal.textContent = hasResOverride ? `${displayRes}px` : `${displayRes}px*`;
     if (asciiContoursCb) asciiContoursCb.checked = Boolean(s.asciiContours);
@@ -246,7 +246,7 @@ export function initDevMenu({ onThemeChanged, onNextPreset, onMorphNow }) {
 
   if (asciiResInput) {
     asciiResInput.addEventListener('input', () => {
-      const val = Math.round(Math.max(4, Math.min(32, Number(asciiResInput.value) || 9.5)) * 2) / 2;
+      const val = Math.round(Math.max(6, Math.min(32, Number(asciiResInput.value) || 14)) * 2) / 2;
       if (asciiResVal) asciiResVal.textContent = `${val}px`;
       updateSettings({ asciiResolution: val });
     });
@@ -405,7 +405,9 @@ export function initDevMenu({ onThemeChanged, onNextPreset, onMorphNow }) {
         morphReadoutEl.textContent =
           diag.visualEngine === 'procedural'
             ? `MORPH ${Number(diag.morphX || 0).toFixed(2)},${Number(diag.morphY || 0).toFixed(2)}`
-            : '30FPS CAP';
+            : diag.asciiBackend === 'webgl2-gpu-ascii'
+              ? 'GPU ASCII'
+              : '2D ASCII';
       }
       if (fpsReadoutEl) {
         fpsReadoutEl.textContent = `${Math.max(0, Math.round(diag.fps || 0))} FPS`;
@@ -428,10 +430,12 @@ export function initDevMenu({ onThemeChanged, onNextPreset, onMorphNow }) {
       if (!rendererStatusEl || !info) return;
       const {
         mode,
+        asciiBackend,
         visualEngine,
         effectiveMode,
         configuredMode,
         profileLabel,
+        targetFps,
         hybridGlow,
         zenGlow,
         asciiFontSize,
@@ -439,13 +443,14 @@ export function initDevMenu({ onThemeChanged, onNextPreset, onMorphNow }) {
         presetName,
         morph,
       } = info;
+      const asciiTag = asciiBackend === 'webgl2-gpu-ascii' ? ' + GPU-ASCII' : '';
       const engineLabel =
-        mode === 'procedural-webgl2'
-          ? 'Procedural WebGL2'
-          : mode === 'procedural-2d'
-            ? 'Procedural 2D Fallback'
-            : mode === 'butterchurn-wasm'
-              ? 'Butterchurn WASM (30fps)'
+        mode === 'butterchurn-wasm'
+          ? `Butterchurn WASM (${targetFps || 30}fps${asciiTag})`
+          : mode === 'procedural-webgl2'
+            ? `Procedural WebGL2${asciiTag}`
+            : mode === 'procedural-2d'
+              ? 'Procedural 2D Fallback'
               : mode === '2d-fallback'
                 ? '2D Fallback'
                 : mode === '2d-loading'
@@ -455,7 +460,7 @@ export function initDevMenu({ onThemeChanged, onNextPreset, onMorphNow }) {
         effectiveMode === 'hybrid'
           ? ` (${Math.round((hybridGlow || 0) * 100)}%→${Math.round((zenGlow || hybridGlow || 0) * 100)}% zen)`
           : '';
-      const gridPart = effectiveMode === 'ascii' || effectiveMode === 'hybrid' ? ` ${asciiFontSize || 9.5}px` : '';
+      const gridPart = effectiveMode === 'ascii' || effectiveMode === 'hybrid' ? ` ${asciiFontSize || 14}px` : '';
       const cfgPart = configuredMode === 'auto' ? ' [auto]' : '';
       const poolPart = visualEngine === 'milkdrop' && poolSize ? ` (${poolSize} presets)` : '';
       const profilePart = profileLabel

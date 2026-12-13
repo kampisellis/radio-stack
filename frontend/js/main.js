@@ -377,6 +377,7 @@ function renderCurrentStationUI({ announce = false, forceAnnounce = false } = {}
 
   const profile = getStationVisualProfile(st.slug);
   applyStationTheme(st);
+  audio.setAnalysisEQ(profile.analysisEQ);
   audio.setAnalysisGain(profile.analysisGain);
   visualizer.setStation(st.slug, { blend: forceAnnounce });
   visualizer.refreshTheme();

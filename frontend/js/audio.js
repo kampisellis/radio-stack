@@ -20,10 +20,12 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   // Lazy Web Audio graph
   let audioCtx = null;
   let sourceNode = null;
+  let analysisFilterNode = null;
   let analysisGainNode = null;
   let analyserNode = null;
   let webAudioBound = false;
-  let currentAnalysisGain = 1.0;
+  let currentAnalysisGain = 0.56;
+  let currentAnalysisEQ = { type: 'lowshelf', frequency: 120, Q: 0.8, gain: 3.5 };
 
   const ios = isIOSSafari();
 
@@ -205,9 +207,31 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
    * Only called when visualizer is enabled.
    * Audio routing keeps speaker playback completely untouched:
    *   sourceNode ---> audioCtx.destination  (direct main playback path)
-   *   sourceNode ---> analysisGainNode ---> analyserNode (parallel analysis branch)
-   * Butterchurn taps `analysisGainNode` so per-station sensitivity never alters speaker volume.
+   *   sourceNode ---> analysisFilterNode ---> analysisGainNode ---> analyserNode (parallel analysis branch)
+   * Butterchurn taps `analysisGainNode` so per-station EQ & headroom never alter speaker output.
    */
+  function applyEQParamsToNode(node, eq) {
+    if (!node || !eq) return;
+    try {
+      node.type = eq.type || 'peaking';
+      const now = audioCtx ? audioCtx.currentTime : 0;
+      const freq = Math.max(40, Math.min(16000, Number(eq.frequency) || 120));
+      const q = Math.max(0.2, Math.min(6, Number(eq.Q) || 0.8));
+      const gain = Math.max(-12, Math.min(12, Number(eq.gain) || 0));
+      if (audioCtx) {
+        node.frequency.setTargetAtTime(freq, now, 0.08);
+        node.Q.setTargetAtTime(q, now, 0.08);
+        node.gain.setTargetAtTime(gain, now, 0.08);
+      } else {
+        node.frequency.value = freq;
+        node.Q.value = q;
+        node.gain.value = gain;
+      }
+    } catch (_) {
+      // Ignore unsupported filter parameter transitions
+    }
+  }
+
   function attachWebAudioSync() {
     if (webAudioBound || !audioEl) {
       if (audioCtx && audioCtx.state === 'suspended') {
@@ -222,16 +246,21 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
       audioCtx = new Ctx();
       analyserNode = audioCtx.createAnalyser();
       analyserNode.fftSize = 512;
-      analyserNode.smoothingTimeConstant = 0.72;
+      // Lower smoothing preserves punchy kick/snare transients for beat onset detection
+      analyserNode.smoothingTimeConstant = 0.45;
+
+      analysisFilterNode = audioCtx.createBiquadFilter();
+      applyEQParamsToNode(analysisFilterNode, currentAnalysisEQ);
 
       analysisGainNode = audioCtx.createGain();
       analysisGainNode.gain.value = currentAnalysisGain;
 
       sourceNode = audioCtx.createMediaElementSource(audioEl);
-      // Direct path to speakers (untouched by analysis gain)
+      // Direct path to speakers (completely untouched by analysis EQ or gain)
       sourceNode.connect(audioCtx.destination);
       // Parallel analysis branch feeding Butterchurn + AnalyserNode only
-      sourceNode.connect(analysisGainNode);
+      sourceNode.connect(analysisFilterNode);
+      analysisFilterNode.connect(analysisGainNode);
       analysisGainNode.connect(analyserNode);
 
       webAudioBound = true;
@@ -251,6 +280,7 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
       return analyserNode;
     } catch (_) {
       webAudioBound = false;
+      analysisFilterNode = null;
       analysisGainNode = null;
       analyserNode = null;
       if (onAnalyserChange) onAnalyserChange(null);
@@ -262,10 +292,10 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   }
 
   /**
-   * Smoothly adjusts sensitivity on the parallel analysis branch without affecting speaker output.
+   * Smoothly adjusts sensitivity/headroom on the parallel analysis branch without affecting speaker output.
    */
   function setAnalysisGain(gain) {
-    const clamped = Math.max(0.25, Math.min(2.5, Number(gain) || 1.0));
+    const clamped = Math.max(0.2, Math.min(2.0, Number(gain) || 0.56));
     currentAnalysisGain = clamped;
     if (analysisGainNode && audioCtx) {
       try {
@@ -273,6 +303,22 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
       } catch (_) {
         analysisGainNode.gain.value = clamped;
       }
+    }
+  }
+
+  /**
+   * Shapes the parallel analysis branch EQ per station genre so the right instrument drives visuals.
+   */
+  function setAnalysisEQ(eq) {
+    if (!eq || typeof eq !== 'object') return;
+    currentAnalysisEQ = {
+      type: eq.type || 'peaking',
+      frequency: Number(eq.frequency) || 120,
+      Q: Number(eq.Q) || 0.8,
+      gain: Number(eq.gain) || 0,
+    };
+    if (analysisFilterNode) {
+      applyEQParamsToNode(analysisFilterNode, currentAnalysisEQ);
     }
   }
 
@@ -294,6 +340,14 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
         // Ignore
       }
       sourceNode = null;
+    }
+    if (analysisFilterNode) {
+      try {
+        analysisFilterNode.disconnect();
+      } catch (_) {
+        // Ignore
+      }
+      analysisFilterNode = null;
     }
     if (analysisGainNode) {
       try {
@@ -482,6 +536,7 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     switchStation,
     setVolume,
     setAnalysisGain,
+    setAnalysisEQ,
     attachWebAudioSync,
     detachWebAudio,
     updateMediaSessionMetadata,
