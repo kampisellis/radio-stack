@@ -62,12 +62,23 @@
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
-  min-width: 248px;
+  min-width: 390px;
+  max-width: min(520px, calc(100vw - 32px));
   display: none;
   flex-direction: column;
   border: 1px solid var(--theme-color);
   background: #000000;
   z-index: 45;
+}
+
+/* Invisible 6px hover bridge so pointer moves seamlessly from button to dropdown */
+#channel-dropdown::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 0;
+  right: 0;
+  height: 6px;
 }
 
 #channel-selector.open #channel-dropdown {
@@ -76,13 +87,13 @@
 
 .channel-option {
   width: 100%;
-  padding: 12px 14px;
+  padding: 11px 14px;
   border: none;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   background-color: var(--opt-bg, #000000);
   color: var(--opt-text, var(--theme-color));
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 12px;
   text-align: left;
@@ -102,9 +113,30 @@
   padding-left: 18px;
 }
 
+.channel-option-main {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.channel-option-name {
+  white-space: nowrap;
+}
+
+.channel-option-desc {
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  opacity: 0.82;
+}
+
 .channel-option.active::after {
   content: '●';
   font-size: 10px;
+  flex-shrink: 0;
 }
 
 .channel-option-meta {
@@ -112,6 +144,7 @@
   font-weight: 400;
   opacity: 0.78;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 /* Top-right actions */

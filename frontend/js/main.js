@@ -81,7 +81,9 @@ const audio = createAudioEngine({
   onStatusChange: (status) => {
     trackbar.renderPlayState(status);
     renderStreamStatus(status);
-    visualizer.setActive(status === 'playing' || status === 'connecting');
+    if (splashDismissed) {
+      visualizer.setActive(true);
+    }
   },
   onAudioGraphChange: (graph) => {
     visualizer.setAudioGraph(graph);
@@ -236,14 +238,27 @@ function renderDropdown() {
       if (theme.menuText) btn.style.setProperty('--opt-text', theme.menuText);
     }
 
+    const mainSpan = document.createElement('span');
+    mainSpan.className = 'channel-option-main';
+
     const nameSpan = document.createElement('span');
+    nameSpan.className = 'channel-option-name';
     nameSpan.textContent = st.name;
+
+    mainSpan.appendChild(nameSpan);
+
+    if (st.description) {
+      const descSpan = document.createElement('span');
+      descSpan.className = 'channel-option-desc';
+      descSpan.textContent = st.description;
+      mainSpan.appendChild(descSpan);
+    }
 
     const metaSpan = document.createElement('span');
     metaSpan.className = 'channel-option-meta';
     metaSpan.textContent = `${st.listeners || 0}`;
 
-    btn.append(nameSpan, metaSpan);
+    btn.append(mainSpan, metaSpan);
     btn.addEventListener('click', () => {
       toggleDropdown(false);
       selectStation(st.slug, { userInitiated: true });
@@ -255,8 +270,20 @@ function renderDropdown() {
   channelDropdown.replaceChildren(frag);
 }
 
+let hoverCloseTimer = null;
+const supportsHoverPointer =
+  typeof window.matchMedia === 'function' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+function clearHoverCloseTimer() {
+  if (hoverCloseTimer !== null) {
+    window.clearTimeout(hoverCloseTimer);
+    hoverCloseTimer = null;
+  }
+}
+
 function toggleDropdown(force) {
   if (!channelSelector || !currentChannelBtn) return;
+  clearHoverCloseTimer();
   const open = typeof force === 'boolean' ? force : !channelSelector.classList.contains('open');
   channelSelector.classList.toggle('open', open);
   currentChannelBtn.setAttribute('aria-expanded', String(open));
@@ -267,6 +294,24 @@ if (currentChannelBtn) {
     ev.stopPropagation();
     toggleDropdown();
   });
+}
+
+if (supportsHoverPointer && currentChannelBtn && channelDropdown) {
+  const openOnHover = () => {
+    clearHoverCloseTimer();
+    toggleDropdown(true);
+  };
+  const scheduleHoverClose = () => {
+    clearHoverCloseTimer();
+    hoverCloseTimer = window.setTimeout(() => {
+      hoverCloseTimer = null;
+      toggleDropdown(false);
+    }, 140);
+  };
+  currentChannelBtn.addEventListener('mouseenter', openOnHover);
+  channelDropdown.addEventListener('mouseenter', openOnHover);
+  currentChannelBtn.addEventListener('mouseleave', scheduleHoverClose);
+  channelDropdown.addEventListener('mouseleave', scheduleHoverClose);
 }
 
 function isBackgroundToggleTarget(target) {
@@ -320,7 +365,7 @@ window.addEventListener('keydown', (ev) => {
   }
 });
 
-function renderCurrentStationUI({ announce = false } = {}) {
+function renderCurrentStationUI({ announce = false, forceAnnounce = false } = {}) {
   const st = getCurrentStation();
   if (!st) return;
 
@@ -339,7 +384,7 @@ function renderCurrentStationUI({ announce = false } = {}) {
   aboutModal.refreshStations();
 
   if (announce && splashDismissed) {
-    visualizer.announceTrack(st, st.now_playing);
+    visualizer.announceTrack(st, st.now_playing, { force: forceAnnounce });
   }
 }
 
@@ -355,7 +400,7 @@ function selectStation(slug, { userInitiated = false } = {}) {
     syncStationHintLayout();
   }
 
-  renderCurrentStationUI({ announce: changed });
+  renderCurrentStationUI({ announce: changed, forceAnnounce: changed });
 
   const st = getCurrentStation();
   if (st && splashDismissed) {
@@ -372,13 +417,14 @@ function selectStation(slug, { userInitiated = false } = {}) {
 function unlockFromSplash() {
   if (splashDismissed || !state.loaded) return;
   splashDismissed = true;
+  visualizer.setActive(true);
 
   const st = getCurrentStation();
   if (st) {
     const withWebAudio = getSettings().visualizer;
     // Synchronous call inside click/tap handler unlocks audio + lazy Web Audio on iOS Safari
     audio.play(st.mount, { withWebAudio });
-    visualizer.announceTrack(st, st.now_playing);
+    visualizer.announceTrack(st, st.now_playing, { force: true });
   }
 
   zen.wake();

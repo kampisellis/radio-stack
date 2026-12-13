@@ -43,8 +43,17 @@
 
   #channel-dropdown {
     top: 42px;
-    width: min(280px, calc(100vw - 20px));
+    width: min(340px, calc(100vw - 20px));
     min-width: 0;
+  }
+
+  .channel-option {
+    padding: 9px 11px;
+    font-size: 14px;
+  }
+
+  .channel-option-desc {
+    font-size: 10px;
   }
 
   #top-actions {
@@ -95,7 +104,8 @@
   }
 
   #history-container {
-    max-height: 200px;
+    height: 185px;
+    min-height: 0;
   }
 
   #chat-container {
