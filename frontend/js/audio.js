@@ -3,6 +3,8 @@
 import { isIOSSafari } from './settings.js';
 
 export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, onAudioGraphChange }) {
+  const SIGNAL_LOST_GRACE_MS = 6000;
+
   let audioEl = slotEl.querySelector('#radio');
   let currentMount = '';
   let currentVolume = 0.8;
@@ -10,7 +12,10 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   let status = 'idle'; // idle | connecting | playing | paused | reconnecting
   let reconnectTimer = null;
   let stallTimer = null;
+  let signalLostTimer = null;
   let reconnectAttempt = 0;
+  let streamGen = 0;
+  let isSwitching = false;
 
   // Lazy Web Audio graph
   let audioCtx = null;
@@ -27,7 +32,14 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     if (onStatusChange) onStatusChange(next);
   }
 
-  function clearTimers() {
+  function clearSignalLostGrace() {
+    if (signalLostTimer !== null) {
+      window.clearTimeout(signalLostTimer);
+      signalLostTimer = null;
+    }
+  }
+
+  function clearTimers({ keepSignalGrace = false } = {}) {
     if (reconnectTimer !== null) {
       window.clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -36,6 +48,21 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
       window.clearTimeout(stallTimer);
       stallTimer = null;
     }
+    if (!keepSignalGrace) {
+      clearSignalLostGrace();
+    }
+  }
+
+  function armSignalLostGrace() {
+    if (!shouldPlay || status === 'playing' || status === 'reconnecting' || signalLostTimer !== null) {
+      return;
+    }
+    signalLostTimer = window.setTimeout(() => {
+      signalLostTimer = null;
+      if (shouldPlay && status !== 'playing') {
+        setStatus('reconnecting');
+      }
+    }, SIGNAL_LOST_GRACE_MS);
   }
 
   function cacheBustedURL(mount) {
@@ -43,16 +70,24 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     return `${mount}${sep}t=${Date.now()}`;
   }
 
-  function scheduleReconnect() {
+  function scheduleReconnect({ quiet = false } = {}) {
     if (!shouldPlay || !currentMount) return;
     if (reconnectTimer !== null) return;
-    setStatus('reconnecting');
+    if (quiet) {
+      if (status !== 'reconnecting') {
+        setStatus('connecting');
+      }
+      armSignalLostGrace();
+    } else {
+      clearSignalLostGrace();
+      setStatus('reconnecting');
+    }
     const delay = Math.min(15000, 1000 * Math.pow(2, reconnectAttempt));
     reconnectAttempt = Math.min(reconnectAttempt + 1, 5);
     reconnectTimer = window.setTimeout(() => {
       reconnectTimer = null;
       if (!shouldPlay || !currentMount) return;
-      startStream(currentMount);
+      startStream(currentMount, { preserveGrace: true });
     }, delay);
   }
 
@@ -62,7 +97,7 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     stallTimer = window.setTimeout(() => {
       stallTimer = null;
       if (shouldPlay && audioEl && (audioEl.paused || audioEl.readyState < 3)) {
-        scheduleReconnect();
+        scheduleReconnect({ quiet: false });
       }
     }, 10000);
   }
@@ -88,28 +123,32 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     });
 
     el.addEventListener('waiting', () => {
-      if (el !== audioEl || !shouldPlay) return;
-      if (status !== 'reconnecting') setStatus('connecting');
+      if (el !== audioEl || !shouldPlay || isSwitching) return;
+      if (status !== 'reconnecting') {
+        setStatus('connecting');
+        armSignalLostGrace();
+      }
       armStallWatchdog();
     });
 
     el.addEventListener('stalled', () => {
-      if (el !== audioEl || !shouldPlay) return;
+      if (el !== audioEl || !shouldPlay || isSwitching) return;
+      armSignalLostGrace();
       armStallWatchdog();
     });
 
     el.addEventListener('ended', () => {
-      if (el !== audioEl || !shouldPlay) return;
-      scheduleReconnect();
+      if (el !== audioEl || !shouldPlay || isSwitching) return;
+      scheduleReconnect({ quiet: true });
     });
 
     el.addEventListener('error', () => {
-      if (el !== audioEl || !shouldPlay) return;
-      scheduleReconnect();
+      if (el !== audioEl || !shouldPlay || isSwitching) return;
+      scheduleReconnect({ quiet: true });
     });
 
     el.addEventListener('pause', () => {
-      if (el !== audioEl) return;
+      if (el !== audioEl || isSwitching) return;
       // Handle external pause (OS lock screen / Bluetooth headset)
       if (!shouldPlay) {
         setStatus('paused');
@@ -125,23 +164,36 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     bindAudioEvents(audioEl);
   }
 
-  function startStream(mount) {
+  function startStream(mount, { preserveGrace = false } = {}) {
     if (!audioEl || !mount) return;
-    clearTimers();
+    streamGen += 1;
+    const gen = streamGen;
+    clearTimers({ keepSignalGrace: preserveGrace });
     currentMount = mount;
-    setStatus('connecting');
-    audioEl.src = cacheBustedURL(mount);
-    audioEl.load();
+    if (!preserveGrace) {
+      setStatus('connecting');
+    }
+    armSignalLostGrace();
+
+    isSwitching = true;
+    try {
+      audioEl.src = cacheBustedURL(mount);
+      audioEl.load();
+    } finally {
+      isSwitching = false;
+    }
+
     if (!ios) {
       audioEl.volume = currentVolume;
     }
     armStallWatchdog();
     const p = audioEl.play();
     if (p && typeof p.catch === 'function') {
-      p.catch(() => {
-        if (shouldPlay) {
-          scheduleReconnect();
-        }
+      p.catch((err) => {
+        // Ignore stale play() rejections from superseded station switches or benign load() aborts
+        if (gen !== streamGen || !shouldPlay) return;
+        if (err && err.name === 'AbortError') return;
+        scheduleReconnect({ quiet: true });
       });
     }
   }
@@ -226,12 +278,16 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
 
     // Replace the <audio> element to break its permanent Web Audio binding.
     if (audioEl) {
+      streamGen += 1;
+      isSwitching = true;
       try {
         audioEl.pause();
         audioEl.removeAttribute('src');
         audioEl.load();
       } catch (_) {
         // Ignore
+      } finally {
+        isSwitching = false;
       }
       const fresh = document.createElement('audio');
       fresh.id = 'radio';
@@ -302,13 +358,19 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   }
 
   function pause() {
+    streamGen += 1;
     shouldPlay = false;
     clearTimers();
     if (audioEl) {
-      audioEl.pause();
-      // Drop live buffer so resuming catches up to live edge.
-      audioEl.removeAttribute('src');
-      audioEl.load();
+      isSwitching = true;
+      try {
+        audioEl.pause();
+        // Drop live buffer so resuming catches up to live edge.
+        audioEl.removeAttribute('src');
+        audioEl.load();
+      } finally {
+        isSwitching = false;
+      }
     }
     setStatus('paused');
   }

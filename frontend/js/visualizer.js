@@ -545,6 +545,10 @@ export function createVisualizer({
 
   // --- ASCII Post-Processing Layer (#ascii) ---
 
+  function isNarrowViewport() {
+    return viewW <= 768;
+  }
+
   function getBannerAlpha() {
     if (!titleCardEnabled || !bannerStartMs || (!bannerPrimary && !bannerSecondary)) return 0;
     const elapsed = performance.now() - bannerStartMs;
@@ -674,7 +678,7 @@ export function createVisualizer({
     asciiCtx.fillRect(0, 0, viewW, viewH);
 
     const useContours = asciiContours;
-    const bannerAlpha = getBannerAlpha();
+    const bannerAlpha = !isNarrowViewport() ? getBannerAlpha() : 0;
     const maskData = bannerAlpha > 0.01 ? ensureBannerMask(cols, rows, charW, cellH) : null;
 
     // Precompute luminance grid when contours are active
@@ -847,15 +851,17 @@ export function createVisualizer({
     if (!artist && !title && !stationName) return;
     lastTrackKey = key;
 
-    // Arm giant ASCII track banner rendered directly inside the #ascii visualization (like radio.braquage)
-    bannerPrimary = title || artist || stationName;
-    bannerSecondary = title && artist ? artist : title ? stationName : '';
-    bannerCacheKey = '';
-    bannerStartMs = performance.now();
+    // Arm giant ASCII track banner rendered directly inside the #ascii visualization on desktop.
+    // On narrow/mobile viewports (<= 768px) where the ASCII grid has too few columns for legible
+    // large glyphs, fall back to the crisp high-contrast monospace #title-card overlay instead.
+    const useAsciiBanner = enabled && asciiFilter && !isNarrowViewport();
 
-    // When ASCII visualizer is active, the track forms directly inside #ascii (no boxed overlay).
-    // Keep the DOM #title-card only when visualizer or ASCII filter is disabled.
-    if (enabled && asciiFilter) {
+    if (useAsciiBanner) {
+      bannerPrimary = title || artist || stationName;
+      bannerSecondary = title && artist ? artist : title ? stationName : '';
+      bannerCacheKey = '';
+      bannerStartMs = performance.now();
+
       if (titleCardEl) {
         titleCardEl.classList.remove('visible');
         titleCardEl.hidden = true;
@@ -863,10 +869,11 @@ export function createVisualizer({
       return;
     }
 
+    bannerStartMs = 0;
     if (!titleCardEl) return;
     if (titleCardStationEl) titleCardStationEl.textContent = stationName ? `[ ${stationName} ]` : '[ LIVE ]';
-    if (titleCardArtistEl) titleCardArtistEl.textContent = artist || stationName || 'LIVE SIGNAL';
-    if (titleCardTrackEl) titleCardTrackEl.textContent = title || '';
+    if (titleCardArtistEl) titleCardArtistEl.textContent = title || artist || stationName || 'LIVE SIGNAL';
+    if (titleCardTrackEl) titleCardTrackEl.textContent = title && artist ? artist : '';
 
     titleCardEl.hidden = false;
     // Force reflow via class toggle on next animation frame for clean CSS fade-in

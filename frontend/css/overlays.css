@@ -63,20 +63,22 @@
   color: #000000;
 }
 
-/* Center pause / reconnect banner */
+/* Lower-center pause / reconnect banner (never overlaps center track titles) */
 #pause-message {
   position: fixed;
-  top: 50%;
+  bottom: calc(var(--trackbar-h) + 22px);
   left: 50%;
-  transform: translate(-50%, -50%);
+  transform: translateX(-50%);
   z-index: 35;
-  padding: 10px 18px;
-  background: rgba(0, 0, 0, 0.88);
+  max-width: calc(100vw - 32px);
+  padding: 8px 16px;
+  background: rgba(0, 0, 0, 0.9);
   border: 1px solid var(--theme-color);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+  text-align: center;
   pointer-events: none;
 }
 

@@ -110,27 +110,27 @@ a {
   pointer-events: none;
 }
 
-/* Subtle framed background ASCII track title card */
+/* Subtle framed background track title card (mobile / non-ASCII fallback) */
 #title-card {
   position: fixed;
-  top: 50%;
+  top: 48%;
   left: 50%;
   transform: translate(-50%, -50%);
-  z-index: 2;
-  max-width: min(560px, calc(100vw - 48px));
-  padding: 14px 22px;
+  z-index: 18;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 14px 20px;
   border: 1px solid var(--theme-color);
-  background: rgba(0, 0, 0, 0.72);
+  background: rgba(0, 0, 0, 0.86);
   color: var(--theme-color);
   text-align: center;
   pointer-events: none;
   user-select: none;
   opacity: 0;
-  transition: opacity 0.65s ease;
+  transition: opacity 0.55s ease;
 }
 
 #title-card.visible {
-  opacity: 0.88;
+  opacity: 0.96;
 }
 
 .title-card-station {
