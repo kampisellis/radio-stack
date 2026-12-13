@@ -21,6 +21,7 @@ export function initAboutModal({ onSelectStation, onVisualizerToggle }) {
 
   // Settings form elements
   const setVisualizer = document.getElementById('set-visualizer');
+  const setVisualMode = document.getElementById('set-visual-mode');
   const setEdges = document.getElementById('set-edges');
   const setTitleCard = document.getElementById('set-title-card');
   const setCharset = document.getElementById('set-charset');
@@ -247,9 +248,10 @@ export function initAboutModal({ onSelectStation, onVisualizerToggle }) {
 
   function syncSettingsInputs(s) {
     if (setVisualizer) setVisualizer.checked = s.visualizer;
+    if (setVisualMode) setVisualMode.value = s.visualMode || 'auto';
     if (setEdges) setEdges.checked = s.asciiContours;
     if (setTitleCard) setTitleCard.checked = s.titleCard;
-    if (setCharset) setCharset.value = s.customCharset;
+    if (setCharset && document.activeElement !== setCharset) setCharset.value = s.customCharset || '';
     if (setPanelHistory) setPanelHistory.checked = s.panelHistory;
     if (setPanelChat) setPanelChat.checked = s.panelChat;
     if (setPanelHearts) setPanelHearts.checked = s.panelHearts;
@@ -268,6 +270,11 @@ export function initAboutModal({ onSelectStation, onVisualizerToggle }) {
       if (onVisualizerToggle) onVisualizerToggle(enabled);
     });
   }
+  if (setVisualMode) {
+    setVisualMode.addEventListener('change', () => {
+      updateSettings({ visualMode: setVisualMode.value });
+    });
+  }
   if (setEdges) {
     setEdges.addEventListener('change', () => updateSettings({ asciiContours: setEdges.checked }));
   }
@@ -277,13 +284,11 @@ export function initAboutModal({ onSelectStation, onVisualizerToggle }) {
   if (setCharset) {
     setCharset.addEventListener('input', () => {
       const val = setCharset.value.slice(0, 20);
-      if (val.length > 0) {
-        updateSettings({ customCharset: val });
-      }
+      updateSettings({ customCharset: val });
     });
     setCharset.addEventListener('change', () => {
       const val = setCharset.value.slice(0, 20);
-      updateSettings({ customCharset: val || ' .:-=+*#%@' });
+      updateSettings({ customCharset: val });
     });
   }
   if (setPanelHistory) {

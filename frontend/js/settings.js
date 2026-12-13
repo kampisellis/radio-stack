@@ -1,7 +1,10 @@
 /* settings.js — persisted user preferences + device capability detection */
 
-const SETTINGS_KEY = 'radio_settings_v2';
-const LEGACY_SETTINGS_KEY = 'radio_settings_v1';
+const SETTINGS_KEY = 'radio_settings_v3';
+const LEGACY_V2_KEY = 'radio_settings_v2';
+const LEGACY_V1_KEY = 'radio_settings_v1';
+const LEGACY_DEFAULT_CHARSET = ' .:-=+*#%@';
+const VALID_VISUAL_MODES = new Set(['auto', 'ascii', 'hybrid', 'fluid']);
 
 export function isTouchDevice() {
   if (typeof window === 'undefined') return false;
@@ -20,12 +23,14 @@ export function getDefaultSettings() {
   const touch = isTouchDevice();
   return {
     visualizer: true,
+    visualMode: 'auto',
+    hybridGlow: null,
     asciiFilter: true,
     asciiResolution: 10,
     asciiContours: false,
     asciiEdgeText: '│░▒▓█▓▒░│',
     titleCard: true,
-    customCharset: ' .:-=+*#%@',
+    customCharset: '',
     panelHistory: true,
     panelChat: true,
     panelHearts: true,
@@ -43,23 +48,41 @@ function clamp(val, min, max, fallback) {
   return Math.min(max, Math.max(min, n));
 }
 
+function sanitizeVisualMode(rawMode, legacyAsciiFilter) {
+  if (typeof rawMode === 'string' && VALID_VISUAL_MODES.has(rawMode)) {
+    return rawMode;
+  }
+  if (legacyAsciiFilter === false) {
+    return 'fluid';
+  }
+  return 'auto';
+}
+
+function sanitizeHybridGlow(rawVal) {
+  if (rawVal === null || rawVal === undefined || rawVal === '') return null;
+  const n = Number(rawVal);
+  if (!Number.isFinite(n)) return null;
+  return Math.round(Math.min(0.5, Math.max(0, n)) * 100) / 100;
+}
+
 function sanitizeSettings(raw) {
   const defaults = getDefaultSettings();
   if (!raw || typeof raw !== 'object') return defaults;
 
-  const charset =
-    typeof raw.customCharset === 'string' && raw.customCharset.length > 0
-      ? raw.customCharset.slice(0, 20)
-      : defaults.customCharset;
+  const charset = typeof raw.customCharset === 'string' ? raw.customCharset.slice(0, 20) : defaults.customCharset;
 
   const edgeText =
     typeof raw.asciiEdgeText === 'string' && raw.asciiEdgeText.trim().length > 0
       ? raw.asciiEdgeText.slice(0, 64)
       : defaults.asciiEdgeText;
 
+  const visualMode = sanitizeVisualMode(raw.visualMode, raw.asciiFilter);
+
   return {
     visualizer: typeof raw.visualizer === 'boolean' ? raw.visualizer : defaults.visualizer,
-    asciiFilter: typeof raw.asciiFilter === 'boolean' ? raw.asciiFilter : defaults.asciiFilter,
+    visualMode,
+    hybridGlow: sanitizeHybridGlow(raw.hybridGlow),
+    asciiFilter: visualMode !== 'fluid',
     asciiResolution: Math.round(clamp(raw.asciiResolution, 2, 32, defaults.asciiResolution)),
     asciiContours: typeof raw.asciiContours === 'boolean' ? raw.asciiContours : defaults.asciiContours,
     asciiEdgeText: edgeText,
@@ -85,14 +108,32 @@ function loadSettings() {
     if (raw) {
       return sanitizeSettings(JSON.parse(raw));
     }
-    // Migrate v1 user preferences while adopting v2 defaults (mobile visualizer ON, zenDelay 30s)
-    const legacyRaw = window.localStorage.getItem(LEGACY_SETTINGS_KEY);
-    if (legacyRaw) {
-      const legacy = JSON.parse(legacyRaw);
+    // Migrate v2 preferences cleanly into v3 (adopting visualMode: 'auto' and station-adaptive charset unless user customized it)
+    const v2Raw = window.localStorage.getItem(LEGACY_V2_KEY);
+    if (v2Raw) {
+      const legacy = JSON.parse(v2Raw);
+      if (legacy && typeof legacy === 'object') {
+        const migrated = sanitizeSettings({
+          ...legacy,
+          visualMode: legacy.asciiFilter === false ? 'fluid' : 'auto',
+          hybridGlow: null,
+          customCharset: legacy.customCharset === LEGACY_DEFAULT_CHARSET ? '' : legacy.customCharset || '',
+        });
+        persistSettings(migrated);
+        return migrated;
+      }
+    }
+    // Fallback migration from v1
+    const v1Raw = window.localStorage.getItem(LEGACY_V1_KEY);
+    if (v1Raw) {
+      const legacy = JSON.parse(v1Raw);
       if (legacy && typeof legacy === 'object') {
         const migrated = sanitizeSettings({
           ...legacy,
           visualizer: true,
+          visualMode: legacy.asciiFilter === false ? 'fluid' : 'auto',
+          hybridGlow: null,
+          customCharset: legacy.customCharset === LEGACY_DEFAULT_CHARSET ? '' : legacy.customCharset || '',
           zenDelay: legacy.zenDelay === 16 ? 30 : legacy.zenDelay,
         });
         persistSettings(migrated);
@@ -132,7 +173,8 @@ export function resetSettings() {
   currentSettings = getDefaultSettings();
   try {
     window.localStorage.removeItem(SETTINGS_KEY);
-    window.localStorage.removeItem(LEGACY_SETTINGS_KEY);
+    window.localStorage.removeItem(LEGACY_V2_KEY);
+    window.localStorage.removeItem(LEGACY_V1_KEY);
   } catch (_) {
     // Ignore
   }

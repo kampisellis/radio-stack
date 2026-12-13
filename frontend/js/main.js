@@ -21,7 +21,7 @@ import {
 } from './state.js';
 import { createSSEClient } from './sse.js';
 import { createAudioEngine } from './audio.js';
-import { createVisualizer } from './visualizer.js';
+import { createVisualizer, getStationVisualProfile } from './visualizer.js';
 import { createZenController } from './zen.js';
 import { initDevMenu } from './dev.js';
 import { initPanels } from './panels.js';
@@ -369,7 +369,10 @@ function renderCurrentStationUI({ announce = false, forceAnnounce = false } = {}
   const st = getCurrentStation();
   if (!st) return;
 
+  const profile = getStationVisualProfile(st.slug);
   applyStationTheme(st);
+  audio.setAnalysisGain(profile.analysisGain);
+  visualizer.setStation(st.slug, { blend: forceAnnounce });
   visualizer.refreshTheme();
   devMenu.refreshStation();
 
@@ -407,9 +410,6 @@ function selectStation(slug, { userInitiated = false } = {}) {
     const withWebAudio = getSettings().visualizer;
     if (changed || !audio.isPlaying()) {
       audio.play(st.mount, { withWebAudio });
-    }
-    if (changed) {
-      visualizer.nextPreset();
     }
   }
 }
@@ -492,6 +492,7 @@ async function bootstrap() {
         trackbar.renderTrack();
         updateDocumentTitle();
         audio.updateMediaSessionMetadata(updated, updated.now_playing, state.siteName);
+        visualizer.onTrackChange();
         visualizer.announceTrack(updated, updated.now_playing);
       }
       aboutModal.refreshStations();

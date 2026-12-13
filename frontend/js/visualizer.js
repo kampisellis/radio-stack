@@ -1,12 +1,263 @@
-/* visualizer.js — Butterchurn WASM (onlyUseWASM: true) + 2D spectrum fallback + #ascii post-processing + edge overlays + title card */
+/* visualizer.js — Station-curated Butterchurn WASM + multi-mode (ascii/hybrid/fluid) + zero-alloc audio-reactive ASCII & auto-contrast */
 
-const PRESET_CYCLE_MS = 32000;
-const PRESET_BLEND_SEC = 2.6;
+import { isTouchDevice } from './settings.js';
+
 const TITLE_CARD_DURATION_MS = 6500;
 const ASCII_BANNER_FADE_IN_MS = 550;
 const ASCII_BANNER_HOLD_MS = 5800;
 const ASCII_BANNER_FADE_OUT_MS = 1200;
 const ASCII_BANNER_TOTAL_MS = ASCII_BANNER_FADE_IN_MS + ASCII_BANNER_HOLD_MS + ASCII_BANNER_FADE_OUT_MS;
+const FALLBACK_CHARSET = ' .:-=+*#%@';
+
+// Data-driven per-station visual profiles curated from MilkDrop baseVals & EEL equations
+// (excluding invert / solarize / extreme gamma whiteout presets).
+export const STATION_VISUAL_PROFILES = {
+  riot: {
+    label: 'RIOT',
+    defaultMode: 'ascii',
+    hybridGlow: 0.16,
+    cycleMs: 22000,
+    blendSec: 1.6,
+    charset: ' .:-=+*#%@',
+    colorMix: 0.5,
+    analysisGain: 0.9,
+    bandWeights: { bass: 0.55, mid: 0.35, high: 0.1 },
+    attack: 0.58,
+    release: 0.16,
+    contrast: 1.24,
+    blackFloor: 0.08,
+    gamma: 0.88,
+    flareStrength: 0.24,
+    presets: [
+      'Cope - The Neverending Explosion of Red Liquid Fire',
+      'martin - extreme heat',
+      'martin - chain breaker',
+      'gunthry is out back bloodying up the pine trees - adm atomising (v) the disintigrate (n)',
+      'shifter - liquid circuitry - conjugoth',
+      '_Rovastar + Geiss - Hurricane Nightmare (Posterize Mix)',
+      'Aderrasi - Storm of the Eye (Thunder) - mash0000 - quasi pseudo meta concentrics',
+      'suksma - ed geining hateops - squeakers',
+      'suksma - vector exp 1 - couldn′t not',
+      'martin - The Bridge of Khazad-Dum',
+      'LuxXx - Play v3 (the war within all of us)',
+      'martin - witchcraft reloaded',
+      'Flexi + amandio c - piercing 05 - Kopie (2) - Kopie',
+      'sawtooth grin roam',
+    ],
+  },
+  fuzz: {
+    label: 'FUZZ',
+    defaultMode: 'hybrid',
+    hybridGlow: 0.2,
+    cycleMs: 32000,
+    blendSec: 4.5,
+    charset: " .':~^*oO8@",
+    colorMix: 0.8,
+    analysisGain: 1.05,
+    bandWeights: { bass: 0.45, mid: 0.4, high: 0.15 },
+    attack: 0.35,
+    release: 0.08,
+    contrast: 1.12,
+    blackFloor: 0.06,
+    gamma: 0.84,
+    flareStrength: 0.2,
+    presets: [
+      'suksma - Rovastar - Sunflower Passion (Enlightment Mix)_Phat_edit + flexi und martin shaders - circumflex in character classes in regular expression',
+      'Flexi - infused with the spiral',
+      'flexi - swing out on the spiral',
+      'Flexi - predator-prey-spirals',
+      'Geiss - Spiral Artifact',
+      'Goody - The Wild Vort',
+      'ORB - Waaa',
+      'cope + flexi - colorful marble (ghost mix)',
+      'Aderrasi + Geiss - Airhandler (Kali Mix) - Canvas Mix',
+      'flexi + amandio c - organic [random mashup]',
+      'flexi + amandio c - organic12-3d-2.milk',
+      'Rovastar - Oozing Resistance',
+      "TonyMilkdrop - Magellan's Nebula [Flexi - you enter first + multiverse]",
+      '_Geiss - Desert Rose 2',
+      'Phat+fiShbRaiN+Eo.S_Mandala_Chasers_remix',
+      'Zylot - Paint Spill (Music Reactive Paint Mix)',
+    ],
+  },
+  pulse: {
+    label: 'PULSE',
+    defaultMode: 'fluid',
+    hybridGlow: 0.22,
+    cycleMs: 24000,
+    blendSec: 2.2,
+    charset: ' .,:;+=xX#%@',
+    colorMix: 0.85,
+    analysisGain: 0.95,
+    bandWeights: { bass: 0.6, mid: 0.2, high: 0.2 },
+    attack: 0.62,
+    release: 0.15,
+    contrast: 1.18,
+    blackFloor: 0.07,
+    gamma: 0.86,
+    flareStrength: 0.22,
+    presets: [
+      'martin - mandelbox explorer - high speed demo version',
+      'Fumbling_Foo + En D & Martin - Mandelverse',
+      'martin - glass corridor',
+      'Flexi - smashing fractals [acid etching mix]',
+      'Martin - acid wiring',
+      'martin + flexi - diamond cutter [prismaticvortex.com] - camille - i wish i wish i wish i was constrained',
+      'Rovastar + Loadus + Geiss - FractalDrop (Triple Mix)',
+      'Flexi + Martin - astral projection',
+      'martin - reflections on black tiles',
+      'martin - disco mix 4',
+      'martin - fruit machine',
+      'Martin - liquid arrows',
+      'martin [shadow harlequins shape code] - fata morgana',
+      'AdamFx 2 Geiss, Zylot and Flexi - Reaction Diffusion 3 (Overload Mix 2) EATIT4 hypno',
+      'Geiss - Reaction Diffusion 2',
+      'Flexi, fishbrain, Geiss + Martin - tokamak witchery',
+      'flexi - what is the matrix',
+      'yin - 393 - Artificial Inspiration (music driven - outward)',
+    ],
+  },
+  nocturne: {
+    label: 'NOCTURNE',
+    defaultMode: 'hybrid',
+    hybridGlow: 0.14,
+    cycleMs: 45000,
+    blendSec: 6.0,
+    charset: ' .,:;-~=+*',
+    colorMix: 0.5,
+    analysisGain: 1.3,
+    bandWeights: { bass: 0.35, mid: 0.45, high: 0.2 },
+    attack: 0.22,
+    release: 0.05,
+    contrast: 1.05,
+    blackFloor: 0.12,
+    gamma: 0.94,
+    flareStrength: 0.12,
+    presets: [
+      'shifter - dark tides bdrv mix 2',
+      'shifter - escape (sigur ros)',
+      'martin - frosty caves 2',
+      'martin - stormy sea (2010 update)',
+      'martin - castle in the air',
+      'martin - angel flight',
+      'martin - bombyx mori',
+      'cope + martin - mother-of-pearl',
+      'Aderrasi - Potion of Spirits',
+      'Eo.S. + Zylot - skylight (Stained Glass Majesty mix)',
+      'Flexi - alien fish pond',
+      'Flexi - truly soft piece of software - this is generic texturing (Jelly) ',
+      'Zylot - Star Ornament',
+      'Zylot - True Visionary (Final Mix)',
+      '_Aderrasi - Wanderer in Curved Space - mash0000 - faclempt kibitzing meshuggana schmaltz (Geiss color mix)',
+      'Halfbreak - Light of Breakers',
+    ],
+  },
+  groove: {
+    label: 'GROOVE',
+    defaultMode: 'hybrid',
+    hybridGlow: 0.18,
+    cycleMs: 36000,
+    blendSec: 4.0,
+    charset: ' .~-=+*#%@',
+    colorMix: 0.7,
+    analysisGain: 1.12,
+    bandWeights: { bass: 0.55, mid: 0.35, high: 0.1 },
+    attack: 0.32,
+    release: 0.08,
+    contrast: 1.1,
+    blackFloor: 0.08,
+    gamma: 0.87,
+    flareStrength: 0.16,
+    presets: [
+      'martin - another kind of groove',
+      'high-altitude basket unraveling - singh grooves nitrogen argon nz+',
+      'Flexi + Martin - cascading decay swing',
+      'Flexi + stahlregen - jelly showoff parade',
+      'flexi - bouncing balls [double mindblob neon mix]',
+      'Flexi - mindblob [shiny mix]',
+      'Flexi - mindblob mix',
+      'flexi - mom, why the sky looks different today',
+      'Martin - charisma',
+      'Geiss - Thumb Drum',
+      'Geiss, Flexi + Stahlregen - Thumbdrum Tokamak [crossfiring aftermath jelly mashup]',
+      'Flexi, martin + geiss - dedicated to the sherwin maxawow',
+      'An AdamFX n Martin Infusion 2 flexi - Why The Sky Looks Diffrent Today - AdamFx n Martin Infusion - Tack Tile Disfunction B',
+      'martin - mucus cervix',
+      'Unchained - Unified Drag 2',
+    ],
+  },
+  asphalt: {
+    label: 'ASPHALT',
+    defaultMode: 'ascii',
+    hybridGlow: 0.16,
+    cycleMs: 26000,
+    blendSec: 2.2,
+    charset: ' .,:;+=xX$#@',
+    colorMix: 0.6,
+    analysisGain: 1.0,
+    bandWeights: { bass: 0.62, mid: 0.28, high: 0.1 },
+    attack: 0.54,
+    release: 0.14,
+    contrast: 1.22,
+    blackFloor: 0.09,
+    gamma: 0.88,
+    flareStrength: 0.22,
+    presets: [
+      'flexi + fishbrain - neon mindblob grafitti',
+      'flexi + geiss - pogo cubes vs. tokamak vs. game of life [stahls jelly 4.5 finish]',
+      'suksma - Hexcollie - Julian Carnival - shimmy dumb grid',
+      'suksma - heretical crosscut playpen',
+      '$$$ Royal - Mashup (431)',
+      'martin - reflections on black tiles',
+      'martin, flexi, fishbrain + sto - enterstate [random mashup]',
+      'fiShbRaiN + Flexi - witchcraft 2.0',
+      'Flexi - area 51',
+      'flexi - patternton, district of media, capitol of the united abstractions of fractopia',
+      'Unchained - Rewop',
+      '_Geiss - untitled',
+      '_Mig_049',
+      '_Mig_085',
+      'Milk Artist At our Best - FED - SlowFast Ft AdamFX n Martin - HD CosmoFX',
+    ],
+  },
+};
+
+const DEFAULT_VISUAL_PROFILE = {
+  label: 'DEFAULT',
+  defaultMode: 'ascii',
+  hybridGlow: 0.18,
+  cycleMs: 30000,
+  blendSec: 2.6,
+  charset: FALLBACK_CHARSET,
+  colorMix: 0.72,
+  analysisGain: 1.0,
+  bandWeights: { bass: 0.5, mid: 0.35, high: 0.15 },
+  attack: 0.42,
+  release: 0.11,
+  contrast: 1.12,
+  blackFloor: 0.08,
+  gamma: 0.88,
+  flareStrength: 0.18,
+  presets: [],
+};
+
+export function getStationVisualProfile(slug) {
+  const key = typeof slug === 'string' ? slug.trim().toLowerCase() : '';
+  return STATION_VISUAL_PROFILES[key] || DEFAULT_VISUAL_PROFILE;
+}
+
+function isPresetSafe(preset) {
+  if (!preset || !Object.prototype.hasOwnProperty.call(preset, 'init_eqs_eel')) {
+    return false;
+  }
+  const b = preset.baseVals || {};
+  if (Number(b.invert || 0) >= 1) return false;
+  if (Number(b.solarize || 0) >= 1) return false;
+  const gamma = Number(b.gammaadj ?? 1);
+  if (gamma >= 2.5) return false;
+  if (Number(b.brighten || 0) >= 1 && gamma >= 2.0) return false;
+  return true;
+}
 
 function parseHexColor(hex) {
   const s = (hex || '').trim().replace(/^#/, '');
@@ -87,23 +338,43 @@ export function createVisualizer({
   const bannerCanvas = document.createElement('canvas');
   const bannerCtx = bannerCanvas.getContext('2d', { willReadFrequently: true });
 
-  // Playback & settings state
+  const touchDevice = isTouchDevice();
+
+  // Playback, mode & station profile state
   let enabled = false;
   let active = false;
-  let asciiFilter = true;
+  let configuredMode = 'auto'; // 'auto' | 'ascii' | 'hybrid' | 'fluid'
+  let hybridGlowOverride = null; // null => use active station profile default
   let asciiResolution = 10;
   let asciiContours = false;
   let asciiEdgeText = '│░▒▓█▓▒░│';
   let titleCardEnabled = true;
-  let charset = ' .:-=+*#%@';
+  let userCustomCharset = '';
 
-  // Web Audio references
+  let activeStationSlug = '';
+  let activeProfile = DEFAULT_VISUAL_PROFILE;
+  let lastAppliedBodyMode = '';
+
+  // Web Audio references & zero-allocation band/beat-flux buffers
   let audioCtx = null;
   let analyser = null;
   let sourceNode = null;
+  let analysisNode = null;
   let freqData = null;
   let timeData = null;
+  let bassBinStart = 1;
+  let bassBinEnd = 3;
+  let midBinEnd = 24;
+  let highBinEnd = 96;
+  let sBass = 0;
+  let sMid = 0;
+  let sHigh = 0;
+  let sEnergy = 0;
+  let energyAvg = 0.08;
+  let beatFlux = 0;
+  let frameAvgLum = 0.28;
   let peaks = [];
+  let lumGridBuf = new Float32Array(0);
 
   // Butterchurn WASM state
   let bcModulePromise = null;
@@ -113,6 +384,7 @@ export function createVisualizer({
   let bcReady = false;
   let bcInitToken = 0;
   let presetMap = null;
+  let safePresetNames = [];
   let presetQueue = [];
   let presetIndex = 0;
   let currentPresetName = '';
@@ -122,6 +394,7 @@ export function createVisualizer({
   let themeColor = '#ff2a2a';
   let themeRGB = [255, 42, 42];
   let bgColor = '#000000';
+  let bgRGB = [0, 0, 0];
   let fontFamily = 'monospace';
   let viewW = 1;
   let viewH = 1;
@@ -133,6 +406,10 @@ export function createVisualizer({
   let titleCardTimer = null;
   let lastTrackKey = '';
 
+  // Cached monospace-verified charset
+  let cachedCharsetKey = '';
+  let cachedSafeCharset = FALLBACK_CHARSET;
+
   // In-visualization giant ASCII track banner state
   let bannerPrimary = '';
   let bannerSecondary = '';
@@ -140,8 +417,58 @@ export function createVisualizer({
   let bannerCacheKey = '';
   let bannerData = null;
 
+  function isNarrowViewport() {
+    return viewW <= 768;
+  }
+
+  function isNarrowOrTouch() {
+    return viewW <= 768 || touchDevice;
+  }
+
+  function resolveEffectiveMode() {
+    if (!enabled) return 'off';
+    if (configuredMode === 'auto') {
+      const profileMode = activeProfile.defaultMode || 'ascii';
+      // On narrow/touch viewports, auto-mode drops hybrid -> ascii for smoother FPS & battery life.
+      if (profileMode === 'hybrid' && isNarrowOrTouch()) {
+        return 'ascii';
+      }
+      return profileMode;
+    }
+    return configuredMode;
+  }
+
+  function resolveEffectiveHybridGlow() {
+    if (typeof hybridGlowOverride === 'number' && Number.isFinite(hybridGlowOverride)) {
+      return Math.max(0, Math.min(0.5, hybridGlowOverride));
+    }
+    return Math.max(0, Math.min(0.5, Number(activeProfile.hybridGlow) || 0.18));
+  }
+
+  function getRawActiveCharset() {
+    if (userCustomCharset && userCustomCharset.length > 0) {
+      return userCustomCharset;
+    }
+    return activeProfile.charset || FALLBACK_CHARSET;
+  }
+
+  function syncBodyModeClasses() {
+    const eff = resolveEffectiveMode();
+    const glow = resolveEffectiveHybridGlow();
+    document.documentElement.style.setProperty('--hybrid-glow', glow.toFixed(2));
+    if (lastAppliedBodyMode !== eff) {
+      document.body.classList.remove('viz-mode-off', 'viz-mode-ascii', 'viz-mode-hybrid', 'viz-mode-fluid');
+      document.body.classList.add(`viz-mode-${eff}`);
+      lastAppliedBodyMode = eff;
+    }
+    if (asciiEl) {
+      asciiEl.hidden = eff === 'off' || eff === 'fluid';
+    }
+  }
+
   function notifyRendererState() {
     if (!onRendererStateChange) return;
+    const eff = resolveEffectiveMode();
     let mode = 'off';
     if (enabled) {
       if (bcReady && bcViz && !bcFailed) {
@@ -154,8 +481,15 @@ export function createVisualizer({
     }
     onRendererStateChange({
       mode,
+      effectiveMode: eff,
+      configuredMode,
+      stationSlug: activeStationSlug || 'default',
+      profileLabel: activeProfile.label,
+      profileMode: activeProfile.defaultMode,
+      hybridGlow: resolveEffectiveHybridGlow(),
       presetName: currentPresetName,
-      asciiFilter,
+      asciiFilter: eff === 'ascii' || eff === 'hybrid',
+      effectiveCharset: getRawActiveCharset(),
     });
   }
 
@@ -164,14 +498,19 @@ export function createVisualizer({
     themeColor = (styles.getPropertyValue('--theme-color') || '#ff2a2a').trim();
     themeRGB = parseHexColor(themeColor);
     bgColor = (styles.getPropertyValue('--bg-color') || '#000000').trim();
+    bgRGB = parseHexColor(bgColor);
     const f = (styles.getPropertyValue('--font-mono') || 'monospace').trim();
     if (f) fontFamily = f;
   }
 
   function computeVizDimensions() {
-    const scale = Math.min(1, 1280 / Math.max(1, viewW), 720 / Math.max(1, viewH));
-    vizW = Math.max(256, Math.round(viewW * scale));
-    vizH = Math.max(192, Math.round(viewH * scale));
+    const eff = resolveEffectiveMode();
+    const capDpr = isNarrowOrTouch() ? Math.min(window.devicePixelRatio || 1, 1.5) : 1;
+    const targetW = eff === 'fluid' ? viewW * capDpr : viewW;
+    const targetH = eff === 'fluid' ? viewH * capDpr : viewH;
+    const scale = Math.min(1, 1280 / Math.max(1, targetW), 720 / Math.max(1, targetH));
+    vizW = Math.max(256, Math.round(targetW * scale));
+    vizH = Math.max(192, Math.round(targetH * scale));
   }
 
   function syncCanvasModeSize() {
@@ -188,18 +527,21 @@ export function createVisualizer({
         // Ignore resize error
       }
     } else {
-      const targetW = Math.max(1, Math.floor(viewW * dpr));
-      const targetH = Math.max(1, Math.floor(viewH * dpr));
+      const eff = resolveEffectiveMode();
+      const fallbackDpr = eff === 'fluid' && isNarrowOrTouch() ? Math.min(dpr, 1.5) : dpr;
+      const targetW = Math.max(1, Math.floor(viewW * fallbackDpr));
+      const targetH = Math.max(1, Math.floor(viewH * fallbackDpr));
       if (canvasEl.width !== targetW || canvasEl.height !== targetH) {
         canvasEl.width = targetW;
         canvasEl.height = targetH;
       }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(fallbackDpr, 0, 0, fallbackDpr, 0, 0);
     }
   }
 
   function renderEdgeOverlays() {
-    const show = Boolean(asciiContours);
+    const eff = resolveEffectiveMode();
+    const show = Boolean(asciiContours) && (eff === 'ascii' || eff === 'hybrid');
     if (edgeLeftEl) edgeLeftEl.hidden = !show;
     if (edgeRightEl) edgeRightEl.hidden = !show;
     if (!show) return;
@@ -209,7 +551,6 @@ export function createVisualizer({
     const rows = Math.max(12, Math.ceil(viewH / lineH) + 2);
     const chars = Array.from(pattern);
 
-    // Build crisp vertical contour strip repeating the custom edge pattern cleanly
     const lines = new Array(rows);
     for (let i = 0; i < rows; i++) {
       if (chars.length <= 4) {
@@ -243,17 +584,17 @@ export function createVisualizer({
       asciiCtx.clearRect(0, 0, asciiEl.width, asciiEl.height);
       asciiCtx.restore();
     }
-    if (asciiEl) {
-      asciiEl.hidden = !enabled || !asciiFilter;
-    }
+    syncBodyModeClasses();
   }
 
   function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    viewW = Math.max(1, (asciiEl && asciiEl.clientWidth) || window.innerWidth);
-    viewH = Math.max(1, (asciiEl && asciiEl.clientHeight) || window.innerHeight);
-    computeVizDimensions();
+    const maxDpr = isNarrowOrTouch() ? 1.5 : 2;
+    dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    viewW = Math.max(1, (canvasEl && canvasEl.clientWidth) || window.innerWidth);
+    viewH = Math.max(1, (canvasEl && canvasEl.clientHeight) || window.innerHeight);
 
+    syncBodyModeClasses();
+    computeVizDimensions();
     syncCanvasModeSize();
 
     if (asciiEl && asciiCtx) {
@@ -263,19 +604,41 @@ export function createVisualizer({
     }
 
     renderEdgeOverlays();
+    notifyRendererState();
 
     if (!enabled || !active) {
       clearVisuals();
     }
   }
 
-  // --- Butterchurn WASM Loader & Lifecycle ---
+  // --- Curated Preset Pool & Butterchurn WASM Lifecycle ---
+
+  function buildStationPresetQueue(slug) {
+    if (!presetMap || safePresetNames.length === 0) return [];
+    const profile = getStationVisualProfile(slug);
+    const curated = (profile.presets || []).filter(
+      (name) => Object.prototype.hasOwnProperty.call(presetMap, name) && isPresetSafe(presetMap[name]),
+    );
+    const pool = curated.length >= 4 ? curated : safePresetNames;
+    return shuffleArray(pool);
+  }
 
   function stopPresetCycle() {
     if (presetCycleTimer !== null) {
       window.clearInterval(presetCycleTimer);
       presetCycleTimer = null;
     }
+  }
+
+  function restartPresetCycle() {
+    stopPresetCycle();
+    if (!bcReady || !bcViz || bcFailed) return;
+    const cycleMs = Math.max(12000, Number(activeProfile.cycleMs) || 30000);
+    presetCycleTimer = window.setInterval(() => {
+      if (enabled && active && !document.hidden && bcReady && bcViz) {
+        loadNextPreset(activeProfile.blendSec || 2.6);
+      }
+    }, cycleMs);
   }
 
   function teardownButterchurn() {
@@ -310,18 +673,28 @@ export function createVisualizer({
     return bcModulePromise;
   }
 
-  async function loadNextPreset(blendTime = PRESET_BLEND_SEC) {
-    if (!bcViz || !presetMap || presetQueue.length === 0) return false;
+  async function loadNextPreset(blendTime) {
+    if (!bcViz || !presetMap) return false;
+    if (presetQueue.length === 0) {
+      presetQueue = buildStationPresetQueue(activeStationSlug);
+      presetIndex = 0;
+    }
+    if (presetQueue.length === 0) return false;
+
+    const blend = typeof blendTime === 'number' && Number.isFinite(blendTime) ? blendTime : activeProfile.blendSec || 2.6;
     const token = bcInitToken;
-    for (let tries = 0; tries < 5; tries++) {
+    for (let tries = 0; tries < 6; tries++) {
       const name = presetQueue[presetIndex % presetQueue.length];
       presetIndex = (presetIndex + 1) % presetQueue.length;
+      if (presetQueue.length > 1 && name === currentPresetName && tries < 4) {
+        continue;
+      }
       const preset = presetMap[name];
-      if (!preset || !Object.prototype.hasOwnProperty.call(preset, 'init_eqs_eel')) {
+      if (!isPresetSafe(preset)) {
         continue;
       }
       try {
-        await bcViz.loadPreset(preset, blendTime);
+        await bcViz.loadPreset(preset, blend);
         if (token !== bcInitToken) return false;
         currentPresetName = name;
         notifyRendererState();
@@ -352,13 +725,11 @@ export function createVisualizer({
       }
 
       presetMap = presets;
-      const names = Object.keys(presets).filter(
-        (k) => presets[k] && Object.prototype.hasOwnProperty.call(presets[k], 'init_eqs_eel'),
-      );
-      if (names.length === 0) {
-        throw new Error('No WASM-compatible presets available');
+      safePresetNames = Object.keys(presets).filter((k) => isPresetSafe(presets[k]));
+      if (safePresetNames.length === 0) {
+        throw new Error('No safe WASM-compatible presets available');
       }
-      presetQueue = shuffleArray(names);
+      presetQueue = buildStationPresetQueue(activeStationSlug);
       presetIndex = 0;
 
       computeVizDimensions();
@@ -373,7 +744,8 @@ export function createVisualizer({
         onlyUseWASM: true,
       });
 
-      const tapNode = sourceNode || analyser;
+      // Tap the parallel analysis GainNode (never the direct speaker path)
+      const tapNode = analysisNode || sourceNode || analyser;
       if (tapNode) {
         viz.connectAudio(tapNode);
       }
@@ -390,22 +762,99 @@ export function createVisualizer({
       bcReady = true;
       syncCanvasModeSize();
       notifyRendererState();
-
-      stopPresetCycle();
-      presetCycleTimer = window.setInterval(() => {
-        if (enabled && active && !document.hidden && bcReady && bcViz) {
-          loadNextPreset(PRESET_BLEND_SEC);
-        }
-      }, PRESET_CYCLE_MS);
+      restartPresetCycle();
     } catch (err) {
       if (token !== bcInitToken) return;
       bcFailed = true;
       teardownButterchurn();
-      // Graceful fallback to 2D canvas spectrum
       if (typeof console !== 'undefined' && console.warn) {
         console.warn('[visualizer] Butterchurn WASM unavailable, using 2D fallback:', err && err.message ? err.message : err);
       }
     }
+  }
+
+  // --- Zero-Allocation Band & Beat-Flux Analyzer ---
+
+  function recomputeBandBins() {
+    if (!analyser || !audioCtx) return;
+    const binCount = analyser.frequencyBinCount;
+    const hzPerBin = (audioCtx.sampleRate || 44100) / (analyser.fftSize || 512);
+    bassBinStart = Math.max(1, Math.floor(20 / hzPerBin));
+    bassBinEnd = Math.min(binCount - 1, Math.max(bassBinStart + 1, Math.ceil(160 / hzPerBin)));
+    midBinEnd = Math.min(binCount - 1, Math.max(bassBinEnd + 1, Math.ceil(2000 / hzPerBin)));
+    highBinEnd = Math.min(binCount, Math.max(midBinEnd + 1, Math.ceil(12000 / hzPerBin)));
+  }
+
+  function updateAudioBands() {
+    if (!analyser || !freqData) {
+      sBass *= 0.9;
+      sMid *= 0.9;
+      sHigh *= 0.9;
+      sEnergy *= 0.9;
+      beatFlux *= 0.86;
+      return false;
+    }
+
+    analyser.getByteFrequencyData(freqData);
+
+    let bassSum = 0;
+    let bassPeak = 0;
+    for (let i = bassBinStart; i < bassBinEnd; i++) {
+      const v = freqData[i];
+      bassSum += v;
+      if (v > bassPeak) bassPeak = v;
+    }
+    let midSum = 0;
+    for (let i = bassBinEnd; i < midBinEnd; i++) {
+      midSum += freqData[i];
+    }
+    let highSum = 0;
+    for (let i = midBinEnd; i < highBinEnd; i++) {
+      highSum += freqData[i];
+    }
+
+    const bassCount = Math.max(1, bassBinEnd - bassBinStart);
+    const midCount = Math.max(1, midBinEnd - bassBinEnd);
+    const highCount = Math.max(1, highBinEnd - midBinEnd);
+
+    const rawBass = (bassSum / (bassCount * 255)) * 0.7 + (bassPeak / 255) * 0.3;
+    const rawMid = midSum / (midCount * 255);
+    const rawHigh = highSum / (highCount * 255);
+    const hasSignal = rawBass > 0.012 || rawMid > 0.012 || rawHigh > 0.012;
+
+    if (!hasSignal) {
+      // Smooth exponential decay to 0 during pause or silence
+      sBass *= 0.89;
+      sMid *= 0.89;
+      sHigh *= 0.89;
+      sEnergy *= 0.89;
+      beatFlux *= 0.84;
+      if (sBass < 0.001) sBass = 0;
+      if (sMid < 0.001) sMid = 0;
+      if (sHigh < 0.001) sHigh = 0;
+      if (sEnergy < 0.001) sEnergy = 0;
+      if (beatFlux < 0.001) beatFlux = 0;
+      return false;
+    }
+
+    const atk = activeProfile.attack || 0.42;
+    const rel = activeProfile.release || 0.11;
+
+    sBass += (rawBass > sBass ? atk : rel) * (rawBass - sBass);
+    sMid += (rawMid > sMid ? atk : rel) * (rawMid - sMid);
+    sHigh += (rawHigh > sHigh ? atk : rel) * (rawHigh - sHigh);
+
+    const w = activeProfile.bandWeights || DEFAULT_VISUAL_PROFILE.bandWeights;
+    const weighted = w.bass * sBass + w.mid * sMid + w.high * sHigh;
+    sEnergy = weighted;
+
+    // Gentle rolling baseline + positive flux peak detector (musical, non-strobing)
+    energyAvg += 0.03 * (weighted - energyAvg);
+    const instantFlux = Math.max(0, weighted - energyAvg * 1.14);
+    const normFlux = Math.min(1, instantFlux * 3.4);
+    beatFlux += (normFlux > beatFlux ? 0.52 : 0.12) * (normFlux - beatFlux);
+
+    return true;
   }
 
   // --- 2D Canvas Spectrum Fallback Renderer ---
@@ -429,9 +878,11 @@ export function createVisualizer({
     ctx.restore();
   }
 
-  function drawFallback2D() {
+  function drawFallback2D(hasSignal) {
     if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const eff = resolveEffectiveMode();
+    const fallbackDpr = eff === 'fluid' && isNarrowOrTouch() ? Math.min(dpr, 1.5) : dpr;
+    ctx.setTransform(fallbackDpr, 0, 0, fallbackDpr, 0, 0);
     ctx.fillStyle = bgColor;
     ctx.fillRect(0, 0, viewW, viewH);
     drawGrid2D();
@@ -450,19 +901,8 @@ export function createVisualizer({
     const segH = 6;
     const segGap = 3;
 
-    let hasSignal = false;
-    if (analyser && freqData) {
-      analyser.getByteFrequencyData(freqData);
-      for (let i = 0; i < freqData.length; i++) {
-        if (freqData[i] > 2) {
-          hasSignal = true;
-          break;
-        }
-      }
-    }
-
     if (hasSignal && analyser && freqData) {
-      const binLimit = Math.min(freqData.length, Math.max(barCount, Math.floor(freqData.length * 0.75)));
+      const binLimit = Math.min(freqData.length, Math.max(barCount, Math.floor(freqData.length * 0.72)));
 
       for (let i = 0; i < barCount; i++) {
         const bin = Math.min(binLimit - 1, Math.floor((i / barCount) * binLimit));
@@ -480,7 +920,7 @@ export function createVisualizer({
         const hue = (i / barCount) * 260 + idlePhase * 18;
 
         ctx.fillStyle = `hsl(${hue % 360}, 78%, 56%)`;
-        ctx.globalAlpha = 0.62;
+        ctx.globalAlpha = 0.62 + beatFlux * 0.18;
         for (let s = 0; s < segments; s++) {
           const y = baseY - (s + 1) * (segH + segGap);
           ctx.fillRect(x, y, barW, segH);
@@ -513,9 +953,9 @@ export function createVisualizer({
         ctx.stroke();
         ctx.restore();
       }
-      idlePhase += 0.015;
+      idlePhase += 0.015 + sEnergy * 0.025;
     } else {
-      idlePhase += 0.028;
+      idlePhase += 0.026;
       const waves = [
         { amp: 46, freq: 7, speed: 1.0, hueOff: 0, alpha: 0.55 },
         { amp: 32, freq: 11, speed: -0.75, hueOff: 95, alpha: 0.45 },
@@ -544,10 +984,6 @@ export function createVisualizer({
   }
 
   // --- ASCII Post-Processing Layer (#ascii) ---
-
-  function isNarrowViewport() {
-    return viewW <= 768;
-  }
 
   function getBannerAlpha() {
     if (!titleCardEnabled || !bannerStartMs || (!bannerPrimary && !bannerSecondary)) return 0;
@@ -587,7 +1023,6 @@ export function createVisualizer({
       return null;
     }
 
-    // Compensate for non-square monospace cells (cellH > charW) so ASCII letters render with natural proportions
     const logicalH = rows * aspect;
     const maxWidth = cols * 0.86;
     const maxHeight = logicalH * 0.42;
@@ -634,20 +1069,44 @@ export function createVisualizer({
     return { charW, cellH };
   }
 
-  function drawAsciiPostProcess() {
+  /**
+   * Verifies via measureText that every glyph in the active charset has uniform monospace width
+   * (within +-12% of 'M') so horizontal columns never drift across rows.
+   */
+  function resolveVerifiedCharset(fontSize, charW) {
+    const raw = getRawActiveCharset();
+    const key = `${Math.round(fontSize * 10)}|${fontFamily}|${raw}`;
+    if (key === cachedCharsetKey) {
+      return cachedSafeCharset;
+    }
+    cachedCharsetKey = key;
+
+    const glyphs = Array.from(raw);
+    const verified = [];
+    for (let i = 0; i < glyphs.length; i++) {
+      const ch = glyphs[i];
+      if (ch === ' ') {
+        verified.push(ch);
+        continue;
+      }
+      const w = asciiCtx.measureText(ch).width;
+      if (w > 0 && Math.abs(w - charW) <= charW * 0.12) {
+        verified.push(ch);
+      }
+    }
+    cachedSafeCharset = verified.length >= 4 ? verified.join('') : FALLBACK_CHARSET;
+    return cachedSafeCharset;
+  }
+
+  function drawAsciiPostProcess(effectiveMode) {
     if (!asciiEl || !asciiCtx || !sampleCtx || !canvasEl) return;
 
-    if (!asciiFilter) {
+    if (effectiveMode === 'fluid' || effectiveMode === 'off') {
       asciiEl.hidden = true;
       return;
     }
     asciiEl.hidden = false;
 
-    const chars = charset && charset.length > 0 ? charset : ' .:-=+*#%@';
-    const charLen = chars.length;
-
-    // Scale effective fontSize up (never truncate cols/rows) if extreme resolution exceeds cell budget,
-    // guaranteeing 100% edge-to-edge coverage across any viewport size, zoom, or DPR.
     const MAX_CELLS = 50000;
     let fontSize = Math.max(4, asciiResolution * 1.15);
 
@@ -663,8 +1122,12 @@ export function createVisualizer({
       ({ charW, cellH } = measureAsciiMetrics(fontSize));
     }
 
+    const chars = resolveVerifiedCharset(fontSize, charW);
+    const charLen = chars.length;
+
     const cols = Math.max(8, Math.ceil(viewW / charW) + 1);
     const rows = Math.max(6, Math.ceil(viewH / cellH) + 1);
+    const totalCells = cols * rows;
 
     if (sampleCanvas.width !== cols || sampleCanvas.height !== rows) {
       sampleCanvas.width = cols;
@@ -674,18 +1137,49 @@ export function createVisualizer({
     sampleCtx.drawImage(canvasEl, 0, 0, canvasEl.width, canvasEl.height, 0, 0, cols, rows);
     const data = sampleCtx.getImageData(0, 0, cols, rows).data;
 
-    asciiCtx.fillStyle = bgColor;
-    asciiCtx.fillRect(0, 0, viewW, viewH);
+    // Hybrid mode lets a conservative WebGL glow shine behind the ASCII backdrop; pure ASCII is opaque.
+    if (effectiveMode === 'hybrid') {
+      const glow = resolveEffectiveHybridGlow();
+      const backdropAlpha = Math.max(0.5, Math.min(1, 1 - glow));
+      asciiCtx.clearRect(0, 0, viewW, viewH);
+      asciiCtx.fillStyle = `rgba(${bgRGB[0]},${bgRGB[1]},${bgRGB[2]},${backdropAlpha.toFixed(2)})`;
+      asciiCtx.fillRect(0, 0, viewW, viewH);
+    } else {
+      asciiCtx.fillStyle = bgColor;
+      asciiCtx.fillRect(0, 0, viewW, viewH);
+    }
+
+    // Fast zero-allocation adaptive auto-contrast / whiteout guard (subsample every 4th cell)
+    let lumSum = 0;
+    let lumSamples = 0;
+    for (let i = 0; i < totalCells; i += 4) {
+      const p = i * 4;
+      lumSum += (0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]) / 255;
+      lumSamples += 1;
+    }
+    const instAvgLum = lumSamples > 0 ? lumSum / lumSamples : 0.25;
+    frameAvgLum += 0.08 * (instAvgLum - frameAvgLum);
+
+    // Dynamic highlight compression keeps bright frames legible and airy instead of solid '@' walls
+    const excessBright = Math.max(0, frameAvgLum - 0.42);
+    const highlightKnee = 0.22 + excessBright * 2.2;
+    const blackFloor = Math.min(0.28, (activeProfile.blackFloor || 0.08) + excessBright * 0.22);
+    const invFloorSpan = 1 / Math.max(0.25, 1 - blackFloor);
+    const baseGamma = activeProfile.gamma || 0.88;
+    const audioDensityLift = sEnergy * 0.16 + beatFlux * 0.22;
+    const effectiveContrast = (activeProfile.contrast || 1.12) * (1 + audioDensityLift) / (1 + excessBright * 0.75);
 
     const useContours = asciiContours;
     const bannerAlpha = !isNarrowViewport() ? getBannerAlpha() : 0;
     const maskData = bannerAlpha > 0.01 ? ensureBannerMask(cols, rows, charW, cellH) : null;
 
-    // Precompute luminance grid when contours are active
-    const lumGrid = useContours ? new Float32Array(cols * rows) : null;
+    // Reusable pre-allocated luminance buffer when contours are active (zero per-frame GC churn)
     if (useContours) {
-      for (let i = 0, p = 0; i < cols * rows; i++, p += 4) {
-        lumGrid[i] = (0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]) / 255;
+      if (lumGridBuf.length < totalCells) {
+        lumGridBuf = new Float32Array(totalCells);
+      }
+      for (let i = 0, p = 0; i < totalCells; i++, p += 4) {
+        lumGridBuf[i] = (0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]) / 255;
       }
     }
 
@@ -693,6 +1187,13 @@ export function createVisualizer({
     const tG = themeRGB[1];
     const tB = themeRGB[2];
     const bannerMinIdx = Math.max(1, Math.floor(charLen * 0.45));
+
+    // Per-station RGB mix + gentle beat-flux accent flare (never strobing)
+    const flare = Math.min(0.3, beatFlux * (activeProfile.flareStrength || 0.18));
+    const rgbWeight = Math.max(0.2, Math.min(0.9, (activeProfile.colorMix ?? 0.72) * (1 - flare * 0.45)));
+    const themeWeight = 1 - rgbWeight;
+    const brightScale = Math.min(0.84, 0.68 + sEnergy * 0.08 + flare * 0.18);
+    const contourGain = 3.1 + sEnergy * 1.1 + beatFlux * 1.4;
 
     for (let y = 0; y < rows; y++) {
       const rowOff = y * cols;
@@ -717,7 +1218,6 @@ export function createVisualizer({
           const boosted = Math.min(1, Math.max(Math.pow(lum, 0.85), 0.48 + 0.52 * tAlpha));
           const ci = Math.min(charLen - 1, Math.max(bannerMinIdx, Math.floor(boosted * charLen)));
           ch = chars[ci];
-          // Form track title in station's dominant color with subtle visualizer shimmer
           const br = quantizeChannel((tR * 0.8 + r * 0.2) * 0.94);
           const bg = quantizeChannel((tG * 0.8 + g * 0.2) * 0.94);
           const bb = quantizeChannel((tB * 0.8 + b * 0.2) * 0.94);
@@ -725,15 +1225,25 @@ export function createVisualizer({
         } else {
           let val;
           if (useContours) {
-            const lum = lumGrid[idx];
-            const right = x + 1 < cols ? lumGrid[idx + 1] : lum;
-            const down = y + 1 < rows ? lumGrid[idx + cols] : lum;
+            const lum = lumGridBuf[idx];
+            const right = x + 1 < cols ? lumGridBuf[idx + 1] : lum;
+            const down = y + 1 < rows ? lumGridBuf[idx + cols] : lum;
             const grad = Math.abs(lum - right) + Math.abs(lum - down);
-            val = Math.min(1, grad * 3.1 + lum * 0.25);
+            const rawC = Math.max(0, grad * contourGain + (lum - blackFloor) * 0.22);
+            val = rawC / (1 + highlightKnee * rawC);
           } else {
             const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-            val = Math.pow(lum, 0.85);
+            const floored = Math.max(0, (lum - blackFloor) * invFloorSpan);
+            if (floored <= 0.001) {
+              val = 0;
+            } else {
+              const lifted = Math.pow(floored, baseGamma) * effectiveContrast;
+              // Soft highlight compression guards against full-screen '@' saturation
+              val = (lifted / (1 + highlightKnee * lifted)) * (1 + highlightKnee * 0.55);
+              if (val > 0.999) val = 0.999;
+            }
           }
+
           const ci = Math.min(charLen - 1, Math.max(0, Math.floor(val * charLen)));
           ch = chars[ci];
           if (ch === ' ') {
@@ -745,11 +1255,9 @@ export function createVisualizer({
             }
             continue;
           }
-          // Multi-color Butterchurn RGB subtly harmonized with station theme & luminance-capped
-          // so the visualization adds rich color without overpowering the dominant UI chrome.
-          const cr = quantizeChannel((r * 0.76 + tR * 0.24) * 0.72);
-          const cg = quantizeChannel((g * 0.76 + tG * 0.24) * 0.72);
-          const cb = quantizeChannel((b * 0.76 + tB * 0.24) * 0.72);
+          const cr = quantizeChannel((r * rgbWeight + tR * themeWeight) * brightScale);
+          const cg = quantizeChannel((g * rgbWeight + tG * themeWeight) * brightScale);
+          const cb = quantizeChannel((b * rgbWeight + tB * themeWeight) * brightScale);
           cellColor = `rgb(${cr},${cg},${cb})`;
         }
 
@@ -781,33 +1289,40 @@ export function createVisualizer({
       return;
     }
 
-    // Catch browser zoom / DPR / viewport changes automatically even without a window resize event
-    const curDpr = Math.min(window.devicePixelRatio || 1, 2);
-    const curW = Math.max(1, (asciiEl && asciiEl.clientWidth) || window.innerWidth);
-    const curH = Math.max(1, (asciiEl && asciiEl.clientHeight) || window.innerHeight);
+    const maxDpr = isNarrowOrTouch() ? 1.5 : 2;
+    const curDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    const curW = Math.max(1, (canvasEl && canvasEl.clientWidth) || window.innerWidth);
+    const curH = Math.max(1, (canvasEl && canvasEl.clientHeight) || window.innerHeight);
     if (curDpr !== dpr || curW !== viewW || curH !== viewH) {
       resize();
     }
+
+    const hasSignal = updateAudioBands();
+    const eff = resolveEffectiveMode();
 
     if (bcViz && bcReady && !bcFailed) {
       try {
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         bcViz.render();
-      } catch (err) {
+      } catch (_) {
         bcFailed = true;
         teardownButterchurn();
-        drawFallback2D();
+        drawFallback2D(hasSignal);
       }
     } else {
-      drawFallback2D();
+      drawFallback2D(hasSignal);
     }
 
-    drawAsciiPostProcess();
+    // In fluid mode, bypass ASCII sampling completely for maximum WebGL fluidity & minimal CPU
+    if (eff === 'ascii' || eff === 'hybrid') {
+      drawAsciiPostProcess(eff);
+    }
 
     rafId = window.requestAnimationFrame(drawFrame);
   }
 
   function syncLoop() {
+    syncBodyModeClasses();
     if (enabled && active && !document.hidden) {
       if (audioCtx && !bcViz && !bcFailed) {
         ensureButterchurn();
@@ -851,10 +1366,10 @@ export function createVisualizer({
     if (!artist && !title && !stationName) return;
     lastTrackKey = key;
 
-    // Arm giant ASCII track banner rendered directly inside the #ascii visualization on desktop.
-    // On narrow/mobile viewports (<= 768px) where the ASCII grid has too few columns for legible
-    // large glyphs, fall back to the crisp high-contrast monospace #title-card overlay instead.
-    const useAsciiBanner = enabled && asciiFilter && !isNarrowViewport();
+    const eff = resolveEffectiveMode();
+    // Use giant ASCII-grid title on desktop in ascii/hybrid modes;
+    // use crisp #title-card overlay in fluid mode (desktop + mobile) and on narrow mobile viewports.
+    const useAsciiBanner = (eff === 'ascii' || eff === 'hybrid') && !isNarrowViewport();
 
     if (useAsciiBanner) {
       bannerPrimary = title || artist || stationName;
@@ -876,7 +1391,6 @@ export function createVisualizer({
     if (titleCardTrackEl) titleCardTrackEl.textContent = title && artist ? artist : '';
 
     titleCardEl.hidden = false;
-    // Force reflow via class toggle on next animation frame for clean CSS fade-in
     titleCardEl.classList.remove('visible');
     window.requestAnimationFrame(() => {
       if (titleCardEnabled) {
@@ -899,16 +1413,27 @@ export function createVisualizer({
     applySettings(s) {
       if (!s || typeof s !== 'object') return;
       const prevEnabled = enabled;
+      const prevEff = resolveEffectiveMode();
+
       enabled = Boolean(s.visualizer);
-      asciiFilter = Boolean(s.asciiFilter);
+      configuredMode = typeof s.visualMode === 'string' ? s.visualMode : s.asciiFilter === false ? 'fluid' : 'auto';
+      hybridGlowOverride = typeof s.hybridGlow === 'number' && Number.isFinite(s.hybridGlow) ? s.hybridGlow : null;
       asciiResolution = Math.max(2, Math.min(32, Math.round(Number(s.asciiResolution) || 10)));
       asciiContours = Boolean(s.asciiContours);
       asciiEdgeText = typeof s.asciiEdgeText === 'string' && s.asciiEdgeText.trim() ? s.asciiEdgeText : '│░▒▓█▓▒░│';
       titleCardEnabled = Boolean(s.titleCard);
-      charset = typeof s.customCharset === 'string' && s.customCharset.length > 0 ? s.customCharset.slice(0, 20) : ' .:-=+*#%@';
+      userCustomCharset = typeof s.customCharset === 'string' ? s.customCharset.slice(0, 20) : '';
+      cachedCharsetKey = '';
 
       if (!titleCardEnabled) {
         hideTitleCard();
+      }
+
+      syncBodyModeClasses();
+      const nextEff = resolveEffectiveMode();
+      if (nextEff !== prevEff) {
+        computeVizDimensions();
+        syncCanvasModeSize();
       }
       renderEdgeOverlays();
 
@@ -918,12 +1443,43 @@ export function createVisualizer({
         ensureButterchurn();
       }
 
-      if (asciiEl) {
-        asciiEl.hidden = !enabled || !asciiFilter;
-      }
-
       notifyRendererState();
       syncLoop();
+    },
+
+    setStation(slug, { blend = true } = {}) {
+      const nextSlug = typeof slug === 'string' ? slug.trim().toLowerCase() : '';
+      const changed = nextSlug !== activeStationSlug;
+      activeStationSlug = nextSlug;
+      activeProfile = getStationVisualProfile(nextSlug);
+      cachedCharsetKey = '';
+
+      const prevEff = lastAppliedBodyMode;
+      syncBodyModeClasses();
+      const nextEff = resolveEffectiveMode();
+      if (nextEff !== prevEff) {
+        computeVizDimensions();
+        syncCanvasModeSize();
+      }
+      renderEdgeOverlays();
+
+      if (changed && presetMap) {
+        presetQueue = buildStationPresetQueue(nextSlug);
+        presetIndex = 0;
+        if (blend && bcReady && bcViz && !bcFailed) {
+          loadNextPreset(activeProfile.blendSec || 2.6);
+        }
+        restartPresetCycle();
+      }
+      notifyRendererState();
+    },
+
+    onTrackChange() {
+      // Subtle transition to another preset in the same station pool without interrupting flow
+      if (enabled && active && !document.hidden && bcReady && bcViz && !bcFailed) {
+        loadNextPreset(Math.min(activeProfile.blendSec || 2.6, 3.0));
+        restartPresetCycle();
+      }
     },
 
     setEnabled(val) {
@@ -933,6 +1489,8 @@ export function createVisualizer({
       } else if (audioCtx && !bcViz && !bcFailed) {
         ensureButterchurn();
       }
+      syncBodyModeClasses();
+      renderEdgeOverlays();
       notifyRendererState();
       syncLoop();
     },
@@ -942,15 +1500,17 @@ export function createVisualizer({
       syncLoop();
     },
 
-    setAudioGraph({ context, analyser: nextAnalyser, source }) {
+    setAudioGraph({ context, analyser: nextAnalyser, source, analysisNode: nextAnalysis }) {
       const ctxChanged = audioCtx !== (context || null);
       audioCtx = context || null;
       analyser = nextAnalyser || null;
       sourceNode = source || null;
+      analysisNode = nextAnalysis || null;
 
       if (analyser) {
         freqData = new Uint8Array(analyser.frequencyBinCount);
         timeData = new Uint8Array(analyser.fftSize);
+        recomputeBandBins();
       } else {
         freqData = null;
         timeData = null;
@@ -974,17 +1534,27 @@ export function createVisualizer({
 
     announceTrack,
 
-    nextPreset() {
+    nextPreset(blendOverride) {
       if (bcViz && bcReady && !bcFailed) {
-        loadNextPreset(1.6);
+        const b = typeof blendOverride === 'number' ? blendOverride : Math.min(activeProfile.blendSec || 2.0, 2.2);
+        loadNextPreset(b);
+        restartPresetCycle();
       }
     },
 
     getRendererState() {
+      const eff = resolveEffectiveMode();
       return {
         mode: !enabled ? 'off' : bcReady && bcViz && !bcFailed ? 'butterchurn-wasm' : bcFailed ? '2d-fallback' : '2d-loading',
+        effectiveMode: eff,
+        configuredMode,
+        stationSlug: activeStationSlug || 'default',
+        profileLabel: activeProfile.label,
+        profileMode: activeProfile.defaultMode,
+        hybridGlow: resolveEffectiveHybridGlow(),
         presetName: currentPresetName,
-        asciiFilter,
+        asciiFilter: eff === 'ascii' || eff === 'hybrid',
+        effectiveCharset: getRawActiveCharset(),
       };
     },
   };

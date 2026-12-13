@@ -304,12 +304,15 @@
   outline-offset: 2px;
 }
 
+#set-visual-mode,
 #set-charset,
 #set-zen-delay,
 #set-meta-delay {
-  width: 180px;
+  width: 196px;
   padding: 4px 8px;
   font-size: 12px;
+  background: #000000;
+  color: var(--theme-color);
 }
 
 .setting-note {

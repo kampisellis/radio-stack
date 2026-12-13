@@ -20,8 +20,10 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   // Lazy Web Audio graph
   let audioCtx = null;
   let sourceNode = null;
+  let analysisGainNode = null;
   let analyserNode = null;
   let webAudioBound = false;
+  let currentAnalysisGain = 1.0;
 
   const ios = isIOSSafari();
 
@@ -201,6 +203,10 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   /**
    * Synchronously creates & resumes AudioContext inside a user gesture.
    * Only called when visualizer is enabled.
+   * Audio routing keeps speaker playback completely untouched:
+   *   sourceNode ---> audioCtx.destination  (direct main playback path)
+   *   sourceNode ---> analysisGainNode ---> analyserNode (parallel analysis branch)
+   * Butterchurn taps `analysisGainNode` so per-station sensitivity never alters speaker volume.
    */
   function attachWebAudioSync() {
     if (webAudioBound || !audioEl) {
@@ -215,25 +221,58 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     try {
       audioCtx = new Ctx();
       analyserNode = audioCtx.createAnalyser();
-      analyserNode.fftSize = 256;
-      analyserNode.smoothingTimeConstant = 0.8;
+      analyserNode.fftSize = 512;
+      analyserNode.smoothingTimeConstant = 0.72;
+
+      analysisGainNode = audioCtx.createGain();
+      analysisGainNode.gain.value = currentAnalysisGain;
+
       sourceNode = audioCtx.createMediaElementSource(audioEl);
-      sourceNode.connect(analyserNode);
-      analyserNode.connect(audioCtx.destination);
+      // Direct path to speakers (untouched by analysis gain)
+      sourceNode.connect(audioCtx.destination);
+      // Parallel analysis branch feeding Butterchurn + AnalyserNode only
+      sourceNode.connect(analysisGainNode);
+      analysisGainNode.connect(analyserNode);
+
       webAudioBound = true;
 
       if (audioCtx.state === 'suspended') {
         audioCtx.resume().catch(() => {});
       }
       if (onAnalyserChange) onAnalyserChange(analyserNode);
-      if (onAudioGraphChange) onAudioGraphChange({ context: audioCtx, analyser: analyserNode, source: sourceNode });
+      if (onAudioGraphChange) {
+        onAudioGraphChange({
+          context: audioCtx,
+          analyser: analyserNode,
+          source: sourceNode,
+          analysisNode: analysisGainNode,
+        });
+      }
       return analyserNode;
     } catch (_) {
       webAudioBound = false;
+      analysisGainNode = null;
       analyserNode = null;
       if (onAnalyserChange) onAnalyserChange(null);
-      if (onAudioGraphChange) onAudioGraphChange({ context: null, analyser: null, source: null });
+      if (onAudioGraphChange) {
+        onAudioGraphChange({ context: null, analyser: null, source: null, analysisNode: null });
+      }
       return null;
+    }
+  }
+
+  /**
+   * Smoothly adjusts sensitivity on the parallel analysis branch without affecting speaker output.
+   */
+  function setAnalysisGain(gain) {
+    const clamped = Math.max(0.25, Math.min(2.5, Number(gain) || 1.0));
+    currentAnalysisGain = clamped;
+    if (analysisGainNode && audioCtx) {
+      try {
+        analysisGainNode.gain.setTargetAtTime(clamped, audioCtx.currentTime, 0.08);
+      } catch (_) {
+        analysisGainNode.gain.value = clamped;
+      }
     }
   }
 
@@ -256,6 +295,14 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
       }
       sourceNode = null;
     }
+    if (analysisGainNode) {
+      try {
+        analysisGainNode.disconnect();
+      } catch (_) {
+        // Ignore
+      }
+      analysisGainNode = null;
+    }
     if (analyserNode) {
       try {
         analyserNode.disconnect();
@@ -274,7 +321,9 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     }
     webAudioBound = false;
     if (onAnalyserChange) onAnalyserChange(null);
-    if (onAudioGraphChange) onAudioGraphChange({ context: null, analyser: null, source: null });
+    if (onAudioGraphChange) {
+      onAudioGraphChange({ context: null, analyser: null, source: null, analysisNode: null });
+    }
 
     // Replace the <audio> element to break its permanent Web Audio binding.
     if (audioEl) {
@@ -432,6 +481,7 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     togglePlay,
     switchStation,
     setVolume,
+    setAnalysisGain,
     attachWebAudioSync,
     detachWebAudio,
     updateMediaSessionMetadata,

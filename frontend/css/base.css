@@ -97,6 +97,22 @@ a {
   display: block;
   pointer-events: none;
   background: var(--bg-color);
+  opacity: 1;
+  transition: opacity 0.85s ease;
+}
+
+/* Gentle dimming in fluid & hybrid modes while UI chrome is visible; lifts smoothly in Zen Mode */
+body.viz-mode-fluid #canvas {
+  opacity: 0.78;
+}
+
+body.viz-mode-hybrid #canvas {
+  opacity: 0.88;
+}
+
+body.viz-mode-fluid.zen-active #canvas,
+body.viz-mode-hybrid.zen-active #canvas {
+  opacity: 1;
 }
 
 /* ASCII post-processing layer over #canvas */

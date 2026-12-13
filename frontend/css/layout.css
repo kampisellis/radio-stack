@@ -176,6 +176,13 @@
   color: #000000;
 }
 
+body.viz-mode-fluid .top-action-btn,
+body.viz-mode-hybrid .top-action-btn,
+body.viz-mode-fluid #listeners-container,
+body.viz-mode-hybrid #listeners-container {
+  background: rgba(0, 0, 0, 0.86);
+}
+
 /* Bottom-left listeners status widget */
 #bottom-status-bar {
   position: fixed;

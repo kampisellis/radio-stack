@@ -239,10 +239,11 @@
     flex-wrap: wrap;
   }
 
+  #set-visual-mode,
   #set-charset,
   #set-zen-delay,
   #set-meta-delay {
-    width: 140px;
+    width: 165px;
   }
 
   .report-target-options {

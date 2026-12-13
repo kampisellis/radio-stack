@@ -349,6 +349,15 @@
                 <span class="retro-toggle-label" data-on="[ ON ]" data-off="[ OFF ]"></span>
               </label>
               <label class="setting-row">
+                <span class="setting-name">visual_mode :</span>
+                <select id="set-visual-mode" aria-label="Visual render mode">
+                  <option value="auto">auto (station profile)</option>
+                  <option value="ascii">ascii (pure ASCII)</option>
+                  <option value="hybrid">hybrid (ASCII + WebGL glow)</option>
+                  <option value="fluid">fluid (pure WebGL)</option>
+                </select>
+              </label>
+              <label class="setting-row">
                 <span class="setting-name">ascii_contours</span>
                 <input type="checkbox" id="set-edges" class="retro-checkbox" />
                 <span class="retro-toggle-label" data-on="[ ON ]" data-off="[ OFF ]"></span>
@@ -360,11 +369,12 @@
               </label>
               <label class="setting-row">
                 <span class="setting-name">custom_charset :</span>
-                <input type="text" id="set-charset" value=" .:-=+*#%@" maxlength="20" spellcheck="false" />
+                <input type="text" id="set-charset" placeholder="auto (station default)" maxlength="20" spellcheck="false" />
               </label>
               <p class="setting-note">
-                Enabled by default on desktop and mobile (Butterchurn WASM with automatic 2D spectrum fallback).
-                Disabling it detaches the Web Audio context automatically for raw native lock-screen playback.
+                In <strong>auto</strong> mode each station selects its own curated preset pool, charset, and render mode
+                (PULSE in fluid WebGL, FUZZ/NOCTURNE/GROOVE in hybrid on desktop, RIOT/ASPHALT in pure ASCII).
+                Leave custom_charset empty to use each station's default charset. Disabling visualizer detaches Web Audio.
               </p>
             </div>
 
@@ -546,9 +556,20 @@
         <h4>[ ASCII_&_VISUALIZER ]</h4>
         <div id="dev-renderer-status" class="dev-status-box">Visualizer status</div>
         <label class="dev-row">
-          <span>ascii filter</span>
-          <input type="checkbox" id="dev-ascii-filter" class="retro-checkbox" />
-          <span class="retro-toggle-label" data-on="[ ON ]" data-off="[ OFF ]"></span>
+          <span>visual mode</span>
+          <select id="dev-visual-mode" class="dev-select" aria-label="Developer visual render mode">
+            <option value="auto">auto (station)</option>
+            <option value="ascii">ascii</option>
+            <option value="hybrid">hybrid</option>
+            <option value="fluid">fluid</option>
+          </select>
+        </label>
+        <label class="dev-row">
+          <span>hybrid glow (0-50%)</span>
+          <span class="dev-range-wrap">
+            <input type="range" id="dev-hybrid-glow" min="0" max="0.50" step="0.01" value="0.18" />
+            <span id="dev-hybrid-glow-val" class="dev-range-val">auto</span>
+          </span>
         </label>
         <label class="dev-row">
           <span>resolution (2-32)</span>
@@ -563,8 +584,8 @@
           <span class="retro-toggle-label" data-on="[ ON ]" data-off="[ OFF ]"></span>
         </label>
         <label class="dev-row">
-          <span>charset (max 20)</span>
-          <input type="text" id="dev-ascii-charset" class="dev-text-input" maxlength="20" spellcheck="false" value=" .:-=+*#%@" />
+          <span>charset (empty=auto)</span>
+          <input type="text" id="dev-ascii-charset" class="dev-text-input" maxlength="20" spellcheck="false" placeholder="auto (station default)" />
         </label>
         <label class="dev-row">
           <span>edge ASCII text</span>

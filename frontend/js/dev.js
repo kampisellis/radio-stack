@@ -1,6 +1,7 @@
 /* dev.js — hidden Dev Menu (key 'E'): live palette editor, ASCII controls, theme JSON export */
 
 import { getSettings, updateSettings, subscribeSettings } from './settings.js';
+import { getStationVisualProfile } from './visualizer.js';
 import {
   getCurrentStation,
   getEffectiveStationTheme,
@@ -46,7 +47,9 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
   ];
 
   // Visual / ASCII controls
-  const asciiFilterCb = document.getElementById('dev-ascii-filter');
+  const visualModeSelect = document.getElementById('dev-visual-mode');
+  const hybridGlowInput = document.getElementById('dev-hybrid-glow');
+  const hybridGlowVal = document.getElementById('dev-hybrid-glow-val');
   const asciiResInput = document.getElementById('dev-ascii-res');
   const asciiResVal = document.getElementById('dev-ascii-res-val');
   const asciiContoursCb = document.getElementById('dev-ascii-contours');
@@ -96,12 +99,24 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
   }
 
   function syncVisualInputs(s) {
-    if (asciiFilterCb) asciiFilterCb.checked = Boolean(s.asciiFilter);
+    const st = getCurrentStation();
+    const profile = getStationVisualProfile(st ? st.slug : '');
+    if (visualModeSelect) visualModeSelect.value = s.visualMode || 'auto';
+
+    const hasOverride = typeof s.hybridGlow === 'number' && Number.isFinite(s.hybridGlow);
+    const displayGlow = hasOverride ? s.hybridGlow : profile.hybridGlow;
+    if (hybridGlowInput) hybridGlowInput.value = String(displayGlow);
+    if (hybridGlowVal) {
+      hybridGlowVal.textContent = hasOverride
+        ? `${Math.round(displayGlow * 100)}%`
+        : `${Math.round(displayGlow * 100)}%*`;
+    }
+
     if (asciiResInput) asciiResInput.value = String(s.asciiResolution);
     if (asciiResVal) asciiResVal.textContent = `${s.asciiResolution}px`;
     if (asciiContoursCb) asciiContoursCb.checked = Boolean(s.asciiContours);
     if (asciiCharsetInput && document.activeElement !== asciiCharsetInput) {
-      asciiCharsetInput.value = s.customCharset;
+      asciiCharsetInput.value = s.customCharset || '';
     }
     if (edgeTextInput && document.activeElement !== edgeTextInput) {
       edgeTextInput.value = s.asciiEdgeText;
@@ -140,9 +155,17 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
     }
   }
 
-  if (asciiFilterCb) {
-    asciiFilterCb.addEventListener('change', () => {
-      updateSettings({ asciiFilter: asciiFilterCb.checked });
+  if (visualModeSelect) {
+    visualModeSelect.addEventListener('change', () => {
+      updateSettings({ visualMode: visualModeSelect.value });
+    });
+  }
+
+  if (hybridGlowInput) {
+    hybridGlowInput.addEventListener('input', () => {
+      const val = Math.round(Math.max(0, Math.min(0.5, Number(hybridGlowInput.value) || 0)) * 100) / 100;
+      if (hybridGlowVal) hybridGlowVal.textContent = `${Math.round(val * 100)}%`;
+      updateSettings({ hybridGlow: val });
     });
   }
 
@@ -163,9 +186,7 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
   if (asciiCharsetInput) {
     asciiCharsetInput.addEventListener('input', () => {
       const val = asciiCharsetInput.value.slice(0, 20);
-      if (val.length > 0) {
-        updateSettings({ customCharset: val });
-      }
+      updateSettings({ customCharset: val });
     });
   }
 
@@ -261,20 +282,25 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
     open,
     close,
     isOpen: () => Boolean(menu && !menu.hidden),
-    refreshStation: syncPaletteInputs,
-    updateRendererStatus({ mode, presetName, asciiFilter }) {
+    refreshStation: () => {
+      syncPaletteInputs();
+      syncVisualInputs(getSettings());
+    },
+    updateRendererStatus({ mode, effectiveMode, configuredMode, profileLabel, hybridGlow, presetName }) {
       if (!rendererStatusEl) return;
-      const modeLabel =
+      const engineLabel =
         mode === 'butterchurn-wasm'
-          ? 'Butterchurn WASM (WebGL2)'
+          ? 'Butterchurn WASM'
           : mode === '2d-fallback'
-            ? '2D Canvas Spectrum (fallback)'
+            ? '2D Fallback'
             : mode === '2d-loading'
-              ? 'Loading Butterchurn WASM...'
-              : 'Visualizer OFF';
-      const filterLabel = asciiFilter ? 'ASCII ON' : 'ASCII OFF';
-      const presetPart = presetName ? ` // ${presetName}` : '';
-      rendererStatusEl.textContent = `${modeLabel} | ${filterLabel}${presetPart}`;
+              ? 'Loading WASM...'
+              : 'OFF';
+      const glowPart = effectiveMode === 'hybrid' ? ` (${Math.round((hybridGlow || 0) * 100)}% glow)` : '';
+      const cfgPart = configuredMode === 'auto' ? ' [auto]' : '';
+      const profilePart = profileLabel ? ` | ${profileLabel}: ${effectiveMode || 'off'}${glowPart}${cfgPart}` : '';
+      const presetPart = presetName ? `\nPreset: ${presetName}` : '';
+      rendererStatusEl.textContent = `${engineLabel}${profilePart}${presetPart}`;
     },
   };
 }
