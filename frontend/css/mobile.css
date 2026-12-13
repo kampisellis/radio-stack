@@ -6,6 +6,10 @@
     --trackbar-h: 48px;
   }
 
+  #edge-vignette {
+    opacity: 0.42;
+  }
+
   #channel-selector {
     top: var(--edge-gap);
     left: var(--edge-gap);

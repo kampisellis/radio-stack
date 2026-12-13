@@ -7,217 +7,206 @@ const ASCII_BANNER_FADE_IN_MS = 550;
 const ASCII_BANNER_HOLD_MS = 5800;
 const ASCII_BANNER_FADE_OUT_MS = 1200;
 const ASCII_BANNER_TOTAL_MS = ASCII_BANNER_FADE_IN_MS + ASCII_BANNER_HOLD_MS + ASCII_BANNER_FADE_OUT_MS;
+const TRACK_CHANGE_COOLDOWN_MS = 20000;
 const FALLBACK_CHARSET = ' .:-=+*#%@';
 
-// Data-driven per-station visual profiles curated from MilkDrop baseVals & EEL equations
-// (excluding invert / solarize / extreme gamma whiteout presets).
+// Empirically identified WASM-crashing presets excluded from every pool & fallback
+const BLOCKED_PRESETS = new Set([
+  'Flexi + Martin - astral projection',
+]);
+
+// Empirically benchmarked per-station visual profiles (8-10 curated clean dark-background presets per station;
+// rejecting muddy full-screen washes, whiteouts, and WASM-crashing presets).
 export const STATION_VISUAL_PROFILES = {
   riot: {
     label: 'RIOT',
     defaultMode: 'ascii',
-    hybridGlow: 0.16,
-    cycleMs: 22000,
-    blendSec: 1.6,
+    hybridGlow: 0.12,
+    zenGlow: 0.2,
+    asciiFontSize: 10.5,
+    cycleMs: 32000,
+    blendSec: 1.4,
     charset: ' .:-=+*#%@',
-    colorMix: 0.5,
+    colorMix: 0.34,
     analysisGain: 0.9,
-    bandWeights: { bass: 0.55, mid: 0.35, high: 0.1 },
-    attack: 0.58,
-    release: 0.16,
+    bandWeights: { bass: 0.5, mid: 0.42, high: 0.08 },
+    attack: 0.65,
+    release: 0.18,
     contrast: 1.24,
-    blackFloor: 0.08,
+    blackFloor: 0.12,
     gamma: 0.88,
     flareStrength: 0.24,
+    avoidMuddyRed: false,
     presets: [
       'Cope - The Neverending Explosion of Red Liquid Fire',
-      'martin - extreme heat',
       'martin - chain breaker',
-      'gunthry is out back bloodying up the pine trees - adm atomising (v) the disintigrate (n)',
-      'shifter - liquid circuitry - conjugoth',
+      'martin - The Bridge of Khazad-Dum',
+      'martin - extreme heat',
+      'martin - witchcraft reloaded',
+      'sawtooth grin roam',
       '_Rovastar + Geiss - Hurricane Nightmare (Posterize Mix)',
       'Aderrasi - Storm of the Eye (Thunder) - mash0000 - quasi pseudo meta concentrics',
-      'suksma - ed geining hateops - squeakers',
-      'suksma - vector exp 1 - couldn′t not',
-      'martin - The Bridge of Khazad-Dum',
-      'LuxXx - Play v3 (the war within all of us)',
-      'martin - witchcraft reloaded',
-      'Flexi + amandio c - piercing 05 - Kopie (2) - Kopie',
-      'sawtooth grin roam',
+      'shifter - liquid circuitry - conjugoth',
+      'AdamFx 2 Geiss, Zylot and Flexi - Reaction Diffusion 3 (Overload Mix 2) EATIT4 hypno',
     ],
   },
   fuzz: {
     label: 'FUZZ',
     defaultMode: 'hybrid',
-    hybridGlow: 0.2,
-    cycleMs: 32000,
-    blendSec: 4.5,
+    hybridGlow: 0.18,
+    zenGlow: 0.3,
+    asciiFontSize: 9.5,
+    cycleMs: 50000,
+    blendSec: 5.5,
     charset: " .':~^*oO8@",
-    colorMix: 0.8,
-    analysisGain: 1.05,
-    bandWeights: { bass: 0.45, mid: 0.4, high: 0.15 },
-    attack: 0.35,
-    release: 0.08,
+    colorMix: 0.72,
+    analysisGain: 1.08,
+    bandWeights: { bass: 0.46, mid: 0.46, high: 0.08 },
+    attack: 0.28,
+    release: 0.07,
     contrast: 1.12,
-    blackFloor: 0.06,
-    gamma: 0.84,
-    flareStrength: 0.2,
+    blackFloor: 0.11,
+    gamma: 0.86,
+    flareStrength: 0.18,
+    avoidMuddyRed: false,
     presets: [
-      'suksma - Rovastar - Sunflower Passion (Enlightment Mix)_Phat_edit + flexi und martin shaders - circumflex in character classes in regular expression',
-      'Flexi - infused with the spiral',
-      'flexi - swing out on the spiral',
-      'Flexi - predator-prey-spirals',
-      'Geiss - Spiral Artifact',
-      'Goody - The Wild Vort',
-      'ORB - Waaa',
-      'cope + flexi - colorful marble (ghost mix)',
-      'Aderrasi + Geiss - Airhandler (Kali Mix) - Canvas Mix',
-      'flexi + amandio c - organic [random mashup]',
-      'flexi + amandio c - organic12-3d-2.milk',
-      'Rovastar - Oozing Resistance',
-      "TonyMilkdrop - Magellan's Nebula [Flexi - you enter first + multiverse]",
       '_Geiss - Desert Rose 2',
       'Phat+fiShbRaiN+Eo.S_Mandala_Chasers_remix',
+      'ORB - Waaa',
       'Zylot - Paint Spill (Music Reactive Paint Mix)',
+      'suksma - uninitialized variabowl (hydroponic chronic)',
+      'suksma - Rovastar - Sunflower Passion (Enlightment Mix)_Phat_edit + flexi und martin shaders - circumflex in character classes in regular expression',
+      'flexi - swing out on the spiral',
+      'Rovastar - Oozing Resistance',
+      'Geiss - Reaction Diffusion 2',
+      "TonyMilkdrop - Magellan's Nebula [Flexi - you enter first + multiverse]",
     ],
   },
   pulse: {
     label: 'PULSE',
-    defaultMode: 'fluid',
-    hybridGlow: 0.22,
-    cycleMs: 24000,
-    blendSec: 2.2,
+    defaultMode: 'hybrid',
+    hybridGlow: 0.26,
+    zenGlow: 0.42,
+    asciiFontSize: 8.5,
+    cycleMs: 52000,
+    blendSec: 4.8,
     charset: ' .,:;+=xX#%@',
-    colorMix: 0.85,
-    analysisGain: 0.95,
-    bandWeights: { bass: 0.6, mid: 0.2, high: 0.2 },
-    attack: 0.62,
-    release: 0.15,
+    colorMix: 0.76,
+    analysisGain: 0.96,
+    bandWeights: { bass: 0.62, mid: 0.14, high: 0.24 },
+    attack: 0.72,
+    release: 0.22,
     contrast: 1.18,
-    blackFloor: 0.07,
+    blackFloor: 0.11,
     gamma: 0.86,
-    flareStrength: 0.22,
+    flareStrength: 0.2,
+    avoidMuddyRed: true,
     presets: [
-      'martin - mandelbox explorer - high speed demo version',
-      'Fumbling_Foo + En D & Martin - Mandelverse',
-      'martin - glass corridor',
-      'Flexi - smashing fractals [acid etching mix]',
-      'Martin - acid wiring',
-      'martin + flexi - diamond cutter [prismaticvortex.com] - camille - i wish i wish i wish i was constrained',
       'Rovastar + Loadus + Geiss - FractalDrop (Triple Mix)',
-      'Flexi + Martin - astral projection',
+      'Fumbling_Foo + En D & Martin - Mandelverse',
       'martin - reflections on black tiles',
       'martin - disco mix 4',
-      'martin - fruit machine',
-      'Martin - liquid arrows',
       'martin [shadow harlequins shape code] - fata morgana',
-      'AdamFx 2 Geiss, Zylot and Flexi - Reaction Diffusion 3 (Overload Mix 2) EATIT4 hypno',
-      'Geiss - Reaction Diffusion 2',
-      'Flexi, fishbrain, Geiss + Martin - tokamak witchery',
-      'flexi - what is the matrix',
-      'yin - 393 - Artificial Inspiration (music driven - outward)',
+      'martin, flexi, fishbrain + sto - enterstate [random mashup]',
+      'martin - glass corridor',
+      'martin + flexi - diamond cutter [prismaticvortex.com] - camille - i wish i wish i wish i was constrained',
+      'martin - fruit machine',
+      'flexi + amandio c - organic12-3d-2.milk',
     ],
   },
   nocturne: {
     label: 'NOCTURNE',
     defaultMode: 'hybrid',
     hybridGlow: 0.14,
-    cycleMs: 45000,
-    blendSec: 6.0,
+    zenGlow: 0.24,
+    asciiFontSize: 8.5,
+    cycleMs: 60000,
+    blendSec: 7.5,
     charset: ' .,:;-~=+*',
-    colorMix: 0.5,
-    analysisGain: 1.3,
-    bandWeights: { bass: 0.35, mid: 0.45, high: 0.2 },
-    attack: 0.22,
+    colorMix: 0.38,
+    analysisGain: 1.32,
+    bandWeights: { bass: 0.64, mid: 0.26, high: 0.1 },
+    attack: 0.16,
     release: 0.05,
-    contrast: 1.05,
-    blackFloor: 0.12,
+    contrast: 1.06,
+    blackFloor: 0.14,
     gamma: 0.94,
     flareStrength: 0.12,
+    avoidMuddyRed: false,
     presets: [
+      '_Aderrasi - Wanderer in Curved Space - mash0000 - faclempt kibitzing meshuggana schmaltz (Geiss color mix)',
+      'Zylot - Star Ornament',
+      'Zylot - True Visionary (Final Mix)',
       'shifter - dark tides bdrv mix 2',
       'shifter - escape (sigur ros)',
       'martin - frosty caves 2',
-      'martin - stormy sea (2010 update)',
-      'martin - castle in the air',
       'martin - angel flight',
       'martin - bombyx mori',
-      'cope + martin - mother-of-pearl',
-      'Aderrasi - Potion of Spirits',
-      'Eo.S. + Zylot - skylight (Stained Glass Majesty mix)',
-      'Flexi - alien fish pond',
+      'martin - stormy sea (2010 update)',
       'Flexi - truly soft piece of software - this is generic texturing (Jelly) ',
-      'Zylot - Star Ornament',
-      'Zylot - True Visionary (Final Mix)',
-      '_Aderrasi - Wanderer in Curved Space - mash0000 - faclempt kibitzing meshuggana schmaltz (Geiss color mix)',
-      'Halfbreak - Light of Breakers',
     ],
   },
   groove: {
     label: 'GROOVE',
     defaultMode: 'hybrid',
     hybridGlow: 0.18,
-    cycleMs: 36000,
-    blendSec: 4.0,
+    zenGlow: 0.3,
+    asciiFontSize: 9.5,
+    cycleMs: 44000,
+    blendSec: 4.5,
     charset: ' .~-=+*#%@',
-    colorMix: 0.7,
-    analysisGain: 1.12,
-    bandWeights: { bass: 0.55, mid: 0.35, high: 0.1 },
-    attack: 0.32,
-    release: 0.08,
+    colorMix: 0.65,
+    analysisGain: 1.14,
+    bandWeights: { bass: 0.66, mid: 0.24, high: 0.1 },
+    attack: 0.24,
+    release: 0.09,
     contrast: 1.1,
-    blackFloor: 0.08,
-    gamma: 0.87,
-    flareStrength: 0.16,
+    blackFloor: 0.11,
+    gamma: 0.88,
+    flareStrength: 0.15,
+    avoidMuddyRed: false,
     presets: [
       'martin - another kind of groove',
-      'high-altitude basket unraveling - singh grooves nitrogen argon nz+',
-      'Flexi + Martin - cascading decay swing',
-      'Flexi + stahlregen - jelly showoff parade',
-      'flexi - bouncing balls [double mindblob neon mix]',
-      'Flexi - mindblob [shiny mix]',
-      'Flexi - mindblob mix',
-      'flexi - mom, why the sky looks different today',
       'Martin - charisma',
-      'Geiss - Thumb Drum',
+      'Flexi - mindblob [shiny mix]',
       'Geiss, Flexi + Stahlregen - Thumbdrum Tokamak [crossfiring aftermath jelly mashup]',
-      'Flexi, martin + geiss - dedicated to the sherwin maxawow',
-      'An AdamFX n Martin Infusion 2 flexi - Why The Sky Looks Diffrent Today - AdamFx n Martin Infusion - Tack Tile Disfunction B',
-      'martin - mucus cervix',
-      'Unchained - Unified Drag 2',
+      'Zylot - Paint Spill (Music Reactive Paint Mix)',
+      'suksma - uninitialized variabowl (hydroponic chronic)',
+      'Flexi - truly soft piece of software - this is generic texturing (Jelly) ',
+      'Rovastar - Oozing Resistance',
+      'flexi - swing out on the spiral',
     ],
   },
   asphalt: {
     label: 'ASPHALT',
     defaultMode: 'ascii',
-    hybridGlow: 0.16,
-    cycleMs: 26000,
-    blendSec: 2.2,
+    hybridGlow: 0.15,
+    zenGlow: 0.24,
+    asciiFontSize: 10.5,
+    cycleMs: 36000,
+    blendSec: 1.8,
     charset: ' .,:;+=xX$#@',
-    colorMix: 0.6,
-    analysisGain: 1.0,
-    bandWeights: { bass: 0.62, mid: 0.28, high: 0.1 },
-    attack: 0.54,
-    release: 0.14,
+    colorMix: 0.42,
+    analysisGain: 1.02,
+    bandWeights: { bass: 0.58, mid: 0.3, high: 0.12 },
+    attack: 0.6,
+    release: 0.2,
     contrast: 1.22,
-    blackFloor: 0.09,
+    blackFloor: 0.12,
     gamma: 0.88,
-    flareStrength: 0.22,
+    flareStrength: 0.2,
+    avoidMuddyRed: false,
     presets: [
-      'flexi + fishbrain - neon mindblob grafitti',
       'flexi + geiss - pogo cubes vs. tokamak vs. game of life [stahls jelly 4.5 finish]',
+      'martin - reflections on black tiles',
       'suksma - Hexcollie - Julian Carnival - shimmy dumb grid',
       'suksma - heretical crosscut playpen',
-      '$$$ Royal - Mashup (431)',
-      'martin - reflections on black tiles',
-      'martin, flexi, fishbrain + sto - enterstate [random mashup]',
-      'fiShbRaiN + Flexi - witchcraft 2.0',
-      'Flexi - area 51',
-      'flexi - patternton, district of media, capitol of the united abstractions of fractopia',
       'Unchained - Rewop',
-      '_Geiss - untitled',
+      'Flexi - area 51',
+      '$$$ Royal - Mashup (431)',
+      'martin, flexi, fishbrain + sto - enterstate [random mashup]',
       '_Mig_049',
       '_Mig_085',
-      'Milk Artist At our Best - FED - SlowFast Ft AdamFX n Martin - HD CosmoFX',
     ],
   },
 };
@@ -226,18 +215,21 @@ const DEFAULT_VISUAL_PROFILE = {
   label: 'DEFAULT',
   defaultMode: 'ascii',
   hybridGlow: 0.18,
-  cycleMs: 30000,
-  blendSec: 2.6,
+  zenGlow: 0.28,
+  asciiFontSize: 9.5,
+  cycleMs: 40000,
+  blendSec: 3.0,
   charset: FALLBACK_CHARSET,
-  colorMix: 0.72,
+  colorMix: 0.6,
   analysisGain: 1.0,
   bandWeights: { bass: 0.5, mid: 0.35, high: 0.15 },
   attack: 0.42,
   release: 0.11,
   contrast: 1.12,
-  blackFloor: 0.08,
+  blackFloor: 0.11,
   gamma: 0.88,
   flareStrength: 0.18,
+  avoidMuddyRed: false,
   presets: [],
 };
 
@@ -246,7 +238,10 @@ export function getStationVisualProfile(slug) {
   return STATION_VISUAL_PROFILES[key] || DEFAULT_VISUAL_PROFILE;
 }
 
-function isPresetSafe(preset) {
+function isPresetSafe(preset, name) {
+  if (name && BLOCKED_PRESETS.has(name)) {
+    return false;
+  }
   if (!preset || !Object.prototype.hasOwnProperty.call(preset, 'init_eqs_eel')) {
     return false;
   }
@@ -257,6 +252,28 @@ function isPresetSafe(preset) {
   if (gamma >= 2.5) return false;
   if (Number(b.brighten || 0) >= 1 && gamma >= 2.0) return false;
   return true;
+}
+
+function rgbToHsvTuple(r, g, b) {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = rn > gn ? (rn > bn ? rn : bn) : gn > bn ? gn : bn;
+  const min = rn < gn ? (rn < bn ? rn : bn) : gn < bn ? gn : bn;
+  const d = max - min;
+  const s = max > 0 ? d / max : 0;
+  let h = 0;
+  if (d > 0.0001) {
+    if (max === rn) {
+      h = ((gn - bn) / d) % 6;
+      if (h < 0) h += 6;
+    } else if (max === gn) {
+      h = (bn - rn) / d + 2;
+    } else {
+      h = (rn - gn) / d + 4;
+    }
+  }
+  return [h, s, max];
 }
 
 function parseHexColor(hex) {
@@ -345,7 +362,7 @@ export function createVisualizer({
   let active = false;
   let configuredMode = 'auto'; // 'auto' | 'ascii' | 'hybrid' | 'fluid'
   let hybridGlowOverride = null; // null => use active station profile default
-  let asciiResolution = 10;
+  let asciiResolutionOverride = null; // null => use active station profile asciiFontSize
   let asciiContours = false;
   let asciiEdgeText = '│░▒▓█▓▒░│';
   let titleCardEnabled = true;
@@ -354,6 +371,9 @@ export function createVisualizer({
   let activeStationSlug = '';
   let activeProfile = DEFAULT_VISUAL_PROFILE;
   let lastAppliedBodyMode = '';
+  let currentGlow = DEFAULT_VISUAL_PROFILE.hybridGlow;
+  let lastCssGlow = -1;
+  let lastFrameTimeMs = 0;
 
   // Web Audio references & zero-allocation band/beat-flux buffers
   let audioCtx = null;
@@ -389,10 +409,12 @@ export function createVisualizer({
   let presetIndex = 0;
   let currentPresetName = '';
   let presetCycleTimer = null;
+  let lastPresetChangeMs = 0;
 
   // Dimensions & styling
   let themeColor = '#ff2a2a';
   let themeRGB = [255, 42, 42];
+  let themeHSV = [0, 0.835, 1];
   let bgColor = '#000000';
   let bgRGB = [0, 0, 0];
   let fontFamily = 'monospace';
@@ -445,6 +467,30 @@ export function createVisualizer({
     return Math.max(0, Math.min(0.5, Number(activeProfile.hybridGlow) || 0.18));
   }
 
+  function resolveEffectiveZenGlow() {
+    const base = resolveEffectiveHybridGlow();
+    if (typeof hybridGlowOverride === 'number' && Number.isFinite(hybridGlowOverride)) {
+      return Math.min(0.5, base + 0.12);
+    }
+    return Math.max(base, Math.min(0.5, Number(activeProfile.zenGlow) || base));
+  }
+
+  function resolveTargetHybridGlow() {
+    return document.body.classList.contains('zen-active')
+      ? resolveEffectiveZenGlow()
+      : resolveEffectiveHybridGlow();
+  }
+
+  function resolveEffectiveAsciiFontSize() {
+    if (typeof asciiResolutionOverride === 'number' && Number.isFinite(asciiResolutionOverride)) {
+      return Math.max(4, Math.min(32, asciiResolutionOverride));
+    }
+    if (isNarrowViewport()) {
+      return 9.5;
+    }
+    return Math.max(4, Math.min(32, Number(activeProfile.asciiFontSize) || 9.5));
+  }
+
   function getRawActiveCharset() {
     if (userCustomCharset && userCustomCharset.length > 0) {
       return userCustomCharset;
@@ -452,10 +498,16 @@ export function createVisualizer({
     return activeProfile.charset || FALLBACK_CHARSET;
   }
 
-  function syncBodyModeClasses() {
+  function syncBodyModeClasses({ snapGlow = false } = {}) {
     const eff = resolveEffectiveMode();
-    const glow = resolveEffectiveHybridGlow();
-    document.documentElement.style.setProperty('--hybrid-glow', glow.toFixed(2));
+    if (snapGlow) {
+      currentGlow = resolveTargetHybridGlow();
+    }
+    const glowCss = Math.round(currentGlow * 100) / 100;
+    if (Math.abs(glowCss - lastCssGlow) >= 0.005) {
+      document.documentElement.style.setProperty('--hybrid-glow', glowCss.toFixed(2));
+      lastCssGlow = glowCss;
+    }
     if (lastAppliedBodyMode !== eff) {
       document.body.classList.remove('viz-mode-off', 'viz-mode-ascii', 'viz-mode-hybrid', 'viz-mode-fluid');
       document.body.classList.add(`viz-mode-${eff}`);
@@ -487,6 +539,10 @@ export function createVisualizer({
       profileLabel: activeProfile.label,
       profileMode: activeProfile.defaultMode,
       hybridGlow: resolveEffectiveHybridGlow(),
+      zenGlow: resolveEffectiveZenGlow(),
+      currentGlow,
+      asciiFontSize: resolveEffectiveAsciiFontSize(),
+      poolSize: presetQueue.length || (activeProfile.presets ? activeProfile.presets.length : 0),
       presetName: currentPresetName,
       asciiFilter: eff === 'ascii' || eff === 'hybrid',
       effectiveCharset: getRawActiveCharset(),
@@ -497,6 +553,7 @@ export function createVisualizer({
     const styles = window.getComputedStyle(document.documentElement);
     themeColor = (styles.getPropertyValue('--theme-color') || '#ff2a2a').trim();
     themeRGB = parseHexColor(themeColor);
+    themeHSV = rgbToHsvTuple(themeRGB[0], themeRGB[1], themeRGB[2]);
     bgColor = (styles.getPropertyValue('--bg-color') || '#000000').trim();
     bgRGB = parseHexColor(bgColor);
     const f = (styles.getPropertyValue('--font-mono') || 'monospace').trim();
@@ -617,7 +674,7 @@ export function createVisualizer({
     if (!presetMap || safePresetNames.length === 0) return [];
     const profile = getStationVisualProfile(slug);
     const curated = (profile.presets || []).filter(
-      (name) => Object.prototype.hasOwnProperty.call(presetMap, name) && isPresetSafe(presetMap[name]),
+      (name) => Object.prototype.hasOwnProperty.call(presetMap, name) && isPresetSafe(presetMap[name], name),
     );
     const pool = curated.length >= 4 ? curated : safePresetNames;
     return shuffleArray(pool);
@@ -690,13 +747,14 @@ export function createVisualizer({
         continue;
       }
       const preset = presetMap[name];
-      if (!isPresetSafe(preset)) {
+      if (!isPresetSafe(preset, name)) {
         continue;
       }
       try {
         await bcViz.loadPreset(preset, blend);
         if (token !== bcInitToken) return false;
         currentPresetName = name;
+        lastPresetChangeMs = performance.now();
         notifyRendererState();
         return true;
       } catch (_) {
@@ -725,7 +783,7 @@ export function createVisualizer({
       }
 
       presetMap = presets;
-      safePresetNames = Object.keys(presets).filter((k) => isPresetSafe(presets[k]));
+      safePresetNames = Object.keys(presets).filter((k) => isPresetSafe(presets[k], k));
       if (safePresetNames.length === 0) {
         throw new Error('No safe WASM-compatible presets available');
       }
@@ -1098,7 +1156,7 @@ export function createVisualizer({
     return cachedSafeCharset;
   }
 
-  function drawAsciiPostProcess(effectiveMode) {
+  function drawAsciiPostProcess(effectiveMode, dtSec) {
     if (!asciiEl || !asciiCtx || !sampleCtx || !canvasEl) return;
 
     if (effectiveMode === 'fluid' || effectiveMode === 'off') {
@@ -1108,7 +1166,7 @@ export function createVisualizer({
     asciiEl.hidden = false;
 
     const MAX_CELLS = 50000;
-    let fontSize = Math.max(4, asciiResolution * 1.15);
+    let fontSize = resolveEffectiveAsciiFontSize();
 
     asciiCtx.setTransform(asciiEl.width / viewW, 0, 0, asciiEl.height / viewH, 0, 0);
     asciiCtx.textBaseline = 'top';
@@ -1137,12 +1195,23 @@ export function createVisualizer({
     sampleCtx.drawImage(canvasEl, 0, 0, canvasEl.width, canvasEl.height, 0, 0, cols, rows);
     const data = sampleCtx.getImageData(0, 0, cols, rows).data;
 
-    // Hybrid mode lets a conservative WebGL glow shine behind the ASCII backdrop; pure ASCII is opaque.
+    // Hybrid mode smoothly interpolates between active hybridGlow and zenGlow (~1.2s glide on Zen entry/exit);
+    // pure ASCII mode keeps an opaque black backdrop.
     if (effectiveMode === 'hybrid') {
-      const glow = resolveEffectiveHybridGlow();
-      const backdropAlpha = Math.max(0.5, Math.min(1, 1 - glow));
+      const targetGlow = resolveTargetHybridGlow();
+      const smooth = 1 - Math.exp(-Math.max(0.008, Math.min(0.15, dtSec)) / 0.42);
+      currentGlow += (targetGlow - currentGlow) * smooth;
+      if (Math.abs(targetGlow - currentGlow) < 0.001) {
+        currentGlow = targetGlow;
+      }
+      const glowCss = Math.round(currentGlow * 100) / 100;
+      if (Math.abs(glowCss - lastCssGlow) >= 0.005) {
+        document.documentElement.style.setProperty('--hybrid-glow', glowCss.toFixed(2));
+        lastCssGlow = glowCss;
+      }
+      const backdropAlpha = Math.max(0.5, Math.min(1, 1 - currentGlow));
       asciiCtx.clearRect(0, 0, viewW, viewH);
-      asciiCtx.fillStyle = `rgba(${bgRGB[0]},${bgRGB[1]},${bgRGB[2]},${backdropAlpha.toFixed(2)})`;
+      asciiCtx.fillStyle = `rgba(${bgRGB[0]},${bgRGB[1]},${bgRGB[2]},${backdropAlpha.toFixed(3)})`;
       asciiCtx.fillRect(0, 0, viewW, viewH);
     } else {
       asciiCtx.fillStyle = bgColor;
@@ -1161,13 +1230,13 @@ export function createVisualizer({
     frameAvgLum += 0.08 * (instAvgLum - frameAvgLum);
 
     // Dynamic highlight compression keeps bright frames legible and airy instead of solid '@' walls
-    const excessBright = Math.max(0, frameAvgLum - 0.42);
-    const highlightKnee = 0.22 + excessBright * 2.2;
-    const blackFloor = Math.min(0.28, (activeProfile.blackFloor || 0.08) + excessBright * 0.22);
+    const excessBright = Math.max(0, frameAvgLum - 0.4);
+    const highlightKnee = 0.24 + excessBright * 2.3;
+    const blackFloor = Math.min(0.32, (activeProfile.blackFloor || 0.11) + excessBright * 0.24);
     const invFloorSpan = 1 / Math.max(0.25, 1 - blackFloor);
     const baseGamma = activeProfile.gamma || 0.88;
     const audioDensityLift = sEnergy * 0.16 + beatFlux * 0.22;
-    const effectiveContrast = (activeProfile.contrast || 1.12) * (1 + audioDensityLift) / (1 + excessBright * 0.75);
+    const effectiveContrast = ((activeProfile.contrast || 1.12) * (1 + audioDensityLift)) / (1 + excessBright * 0.78);
 
     const useContours = asciiContours;
     const bannerAlpha = !isNarrowViewport() ? getBannerAlpha() : 0;
@@ -1186,13 +1255,16 @@ export function createVisualizer({
     const tR = themeRGB[0];
     const tG = themeRGB[1];
     const tB = themeRGB[2];
+    const tHue = themeHSV[0];
+    const tSat = themeHSV[1];
+    const avoidMuddyRed = Boolean(activeProfile.avoidMuddyRed);
     const bannerMinIdx = Math.max(1, Math.floor(charLen * 0.45));
 
-    // Per-station RGB mix + gentle beat-flux accent flare (never strobing)
+    // Per-station saturation-preserving color harmonization + gentle beat-flux accent flare (never strobing)
     const flare = Math.min(0.3, beatFlux * (activeProfile.flareStrength || 0.18));
-    const rgbWeight = Math.max(0.2, Math.min(0.9, (activeProfile.colorMix ?? 0.72) * (1 - flare * 0.45)));
+    const rgbWeight = Math.max(0.2, Math.min(0.9, (activeProfile.colorMix ?? 0.6) * (1 - flare * 0.45)));
     const themeWeight = 1 - rgbWeight;
-    const brightScale = Math.min(0.84, 0.68 + sEnergy * 0.08 + flare * 0.18);
+    const brightScale = Math.min(0.88, 0.7 + sEnergy * 0.08 + flare * 0.18);
     const contourGain = 3.1 + sEnergy * 1.1 + beatFlux * 1.4;
 
     for (let y = 0; y < rows; y++) {
@@ -1218,9 +1290,9 @@ export function createVisualizer({
           const boosted = Math.min(1, Math.max(Math.pow(lum, 0.85), 0.48 + 0.52 * tAlpha));
           const ci = Math.min(charLen - 1, Math.max(bannerMinIdx, Math.floor(boosted * charLen)));
           ch = chars[ci];
-          const br = quantizeChannel((tR * 0.8 + r * 0.2) * 0.94);
-          const bg = quantizeChannel((tG * 0.8 + g * 0.2) * 0.94);
-          const bb = quantizeChannel((tB * 0.8 + b * 0.2) * 0.94);
+          const br = quantizeChannel((tR * 0.82 + r * 0.18) * 0.94);
+          const bg = quantizeChannel((tG * 0.82 + g * 0.18) * 0.94);
+          const bb = quantizeChannel((tB * 0.82 + b * 0.18) * 0.94);
           cellColor = `rgb(${br},${bg},${bb})`;
         } else {
           let val;
@@ -1255,9 +1327,73 @@ export function createVisualizer({
             }
             continue;
           }
-          const cr = quantizeChannel((r * rgbWeight + tR * themeWeight) * brightScale);
-          const cg = quantizeChannel((g * rgbWeight + tG * themeWeight) * brightScale);
-          const cb = quantizeChannel((b * rgbWeight + tB * themeWeight) * brightScale);
+
+          // Zero-allocation saturation-preserving HSV/chroma-aware blending (avoids muddy complementary browns)
+          const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+          const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+          const delta = maxC - minC;
+          const pVal = maxC / 255;
+          const pSat = maxC > 0 ? delta / maxC : 0;
+
+          let outH;
+          let outS;
+          if (pSat < 0.14 || delta < 10) {
+            outH = tHue;
+            outS = Math.min(1, tSat * (0.48 + 0.52 * themeWeight));
+          } else {
+            let pHue;
+            if (maxC === r) {
+              pHue = ((g - b) / delta) % 6;
+              if (pHue < 0) pHue += 6;
+            } else if (maxC === g) {
+              pHue = (b - r) / delta + 2;
+            } else {
+              pHue = (r - g) / delta + 4;
+            }
+
+            if (avoidMuddyRed && (pHue < 1.15 || pHue > 5.45)) {
+              pHue = pHue > 0.55 && pHue < 1.15 ? 1.85 : 3.25;
+            }
+
+            let dh = tHue - pHue;
+            if (dh > 3) dh -= 6;
+            else if (dh < -3) dh += 6;
+
+            const pull = Math.abs(dh) > 2.25 ? themeWeight * 0.42 : themeWeight * (1 - pSat * 0.25);
+            outH = (pHue + dh * pull) % 6;
+            if (outH < 0) outH += 6;
+            outS = Math.min(1, Math.max(pSat * 0.94, tSat * (0.5 + 0.5 * themeWeight)));
+          }
+
+          const outV = Math.min(1, Math.max(pVal, 0.2) * brightScale);
+          const c = outV * outS;
+          const xC = c * (1 - Math.abs((outH % 2) - 1));
+          const m = outV - c;
+          let rr = 0;
+          let gg = 0;
+          let bb = 0;
+          if (outH < 1) {
+            rr = c;
+            gg = xC;
+          } else if (outH < 2) {
+            rr = xC;
+            gg = c;
+          } else if (outH < 3) {
+            gg = c;
+            bb = xC;
+          } else if (outH < 4) {
+            gg = xC;
+            bb = c;
+          } else if (outH < 5) {
+            rr = xC;
+            bb = c;
+          } else {
+            rr = c;
+            bb = xC;
+          }
+          const cr = quantizeChannel((rr + m) * 255);
+          const cg = quantizeChannel((gg + m) * 255);
+          const cb = quantizeChannel((bb + m) * 255);
           cellColor = `rgb(${cr},${cg},${cb})`;
         }
 
@@ -1286,8 +1422,13 @@ export function createVisualizer({
   function drawFrame() {
     if (!enabled || !active || document.hidden || !ctx) {
       rafId = null;
+      lastFrameTimeMs = 0;
       return;
     }
+
+    const nowMs = performance.now();
+    const dtSec = lastFrameTimeMs > 0 ? Math.min(0.15, Math.max(0.008, (nowMs - lastFrameTimeMs) / 1000)) : 0.016;
+    lastFrameTimeMs = nowMs;
 
     const maxDpr = isNarrowOrTouch() ? 1.5 : 2;
     const curDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
@@ -1315,7 +1456,7 @@ export function createVisualizer({
 
     // In fluid mode, bypass ASCII sampling completely for maximum WebGL fluidity & minimal CPU
     if (eff === 'ascii' || eff === 'hybrid') {
-      drawAsciiPostProcess(eff);
+      drawAsciiPostProcess(eff, dtSec);
     }
 
     rafId = window.requestAnimationFrame(drawFrame);
@@ -1418,7 +1559,10 @@ export function createVisualizer({
       enabled = Boolean(s.visualizer);
       configuredMode = typeof s.visualMode === 'string' ? s.visualMode : s.asciiFilter === false ? 'fluid' : 'auto';
       hybridGlowOverride = typeof s.hybridGlow === 'number' && Number.isFinite(s.hybridGlow) ? s.hybridGlow : null;
-      asciiResolution = Math.max(2, Math.min(32, Math.round(Number(s.asciiResolution) || 10)));
+      asciiResolutionOverride =
+        typeof s.asciiResolution === 'number' && Number.isFinite(s.asciiResolution)
+          ? Math.max(4, Math.min(32, s.asciiResolution))
+          : null;
       asciiContours = Boolean(s.asciiContours);
       asciiEdgeText = typeof s.asciiEdgeText === 'string' && s.asciiEdgeText.trim() ? s.asciiEdgeText : '│░▒▓█▓▒░│';
       titleCardEnabled = Boolean(s.titleCard);
@@ -1429,7 +1573,7 @@ export function createVisualizer({
         hideTitleCard();
       }
 
-      syncBodyModeClasses();
+      syncBodyModeClasses({ snapGlow: true });
       const nextEff = resolveEffectiveMode();
       if (nextEff !== prevEff) {
         computeVizDimensions();
@@ -1455,7 +1599,7 @@ export function createVisualizer({
       cachedCharsetKey = '';
 
       const prevEff = lastAppliedBodyMode;
-      syncBodyModeClasses();
+      syncBodyModeClasses({ snapGlow: true });
       const nextEff = resolveEffectiveMode();
       if (nextEff !== prevEff) {
         computeVizDimensions();
@@ -1467,7 +1611,7 @@ export function createVisualizer({
         presetQueue = buildStationPresetQueue(nextSlug);
         presetIndex = 0;
         if (blend && bcReady && bcViz && !bcFailed) {
-          loadNextPreset(activeProfile.blendSec || 2.6);
+          loadNextPreset(activeProfile.blendSec || 3.0);
         }
         restartPresetCycle();
       }
@@ -1475,9 +1619,12 @@ export function createVisualizer({
     },
 
     onTrackChange() {
-      // Subtle transition to another preset in the same station pool without interrupting flow
+      // Anti-churn guard: only blend on track change if at least 20s elapsed since the last preset load
       if (enabled && active && !document.hidden && bcReady && bcViz && !bcFailed) {
-        loadNextPreset(Math.min(activeProfile.blendSec || 2.6, 3.0));
+        if (lastPresetChangeMs > 0 && performance.now() - lastPresetChangeMs < TRACK_CHANGE_COOLDOWN_MS) {
+          return;
+        }
+        loadNextPreset(Math.min(activeProfile.blendSec || 3.0, 4.0));
         restartPresetCycle();
       }
     },
@@ -1552,6 +1699,10 @@ export function createVisualizer({
         profileLabel: activeProfile.label,
         profileMode: activeProfile.defaultMode,
         hybridGlow: resolveEffectiveHybridGlow(),
+        zenGlow: resolveEffectiveZenGlow(),
+        currentGlow,
+        asciiFontSize: resolveEffectiveAsciiFontSize(),
+        poolSize: presetQueue.length || (activeProfile.presets ? activeProfile.presets.length : 0),
         presetName: currentPresetName,
         asciiFilter: eff === 'ascii' || eff === 'hybrid',
         effectiveCharset: getRawActiveCharset(),

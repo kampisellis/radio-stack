@@ -1,9 +1,11 @@
 /* settings.js — persisted user preferences + device capability detection */
 
-const SETTINGS_KEY = 'radio_settings_v3';
+const SETTINGS_KEY = 'radio_settings_v4';
+const LEGACY_V3_KEY = 'radio_settings_v3';
 const LEGACY_V2_KEY = 'radio_settings_v2';
 const LEGACY_V1_KEY = 'radio_settings_v1';
 const LEGACY_DEFAULT_CHARSET = ' .:-=+*#%@';
+const LEGACY_DEFAULT_RESOLUTION = 10;
 const VALID_VISUAL_MODES = new Set(['auto', 'ascii', 'hybrid', 'fluid']);
 
 export function isTouchDevice() {
@@ -26,7 +28,7 @@ export function getDefaultSettings() {
     visualMode: 'auto',
     hybridGlow: null,
     asciiFilter: true,
-    asciiResolution: 10,
+    asciiResolution: null,
     asciiContours: false,
     asciiEdgeText: '│░▒▓█▓▒░│',
     titleCard: true,
@@ -65,6 +67,13 @@ function sanitizeHybridGlow(rawVal) {
   return Math.round(Math.min(0.5, Math.max(0, n)) * 100) / 100;
 }
 
+function sanitizeAsciiResolution(rawVal) {
+  if (rawVal === null || rawVal === undefined || rawVal === '') return null;
+  const n = Number(rawVal);
+  if (!Number.isFinite(n)) return null;
+  return Math.round(Math.min(32, Math.max(4, n)) * 2) / 2;
+}
+
 function sanitizeSettings(raw) {
   const defaults = getDefaultSettings();
   if (!raw || typeof raw !== 'object') return defaults;
@@ -83,7 +92,7 @@ function sanitizeSettings(raw) {
     visualMode,
     hybridGlow: sanitizeHybridGlow(raw.hybridGlow),
     asciiFilter: visualMode !== 'fluid',
-    asciiResolution: Math.round(clamp(raw.asciiResolution, 2, 32, defaults.asciiResolution)),
+    asciiResolution: sanitizeAsciiResolution(raw.asciiResolution),
     asciiContours: typeof raw.asciiContours === 'boolean' ? raw.asciiContours : defaults.asciiContours,
     asciiEdgeText: edgeText,
     titleCard: typeof raw.titleCard === 'boolean' ? raw.titleCard : defaults.titleCard,
@@ -108,7 +117,21 @@ function loadSettings() {
     if (raw) {
       return sanitizeSettings(JSON.parse(raw));
     }
-    // Migrate v2 preferences cleanly into v3 (adopting visualMode: 'auto' and station-adaptive charset unless user customized it)
+    // Migrate v3 preferences cleanly into v4 (activating station-adaptive asciiFontSize unless user customized resolution)
+    const v3Raw = window.localStorage.getItem(LEGACY_V3_KEY);
+    if (v3Raw) {
+      const legacy = JSON.parse(v3Raw);
+      if (legacy && typeof legacy === 'object') {
+        const migrated = sanitizeSettings({
+          ...legacy,
+          asciiResolution:
+            legacy.asciiResolution === LEGACY_DEFAULT_RESOLUTION ? null : legacy.asciiResolution,
+        });
+        persistSettings(migrated);
+        return migrated;
+      }
+    }
+    // Migrate v2 preferences cleanly into v4 (adopting visualMode: 'auto' and station-adaptive charset/resolution unless user customized them)
     const v2Raw = window.localStorage.getItem(LEGACY_V2_KEY);
     if (v2Raw) {
       const legacy = JSON.parse(v2Raw);
@@ -117,6 +140,8 @@ function loadSettings() {
           ...legacy,
           visualMode: legacy.asciiFilter === false ? 'fluid' : 'auto',
           hybridGlow: null,
+          asciiResolution:
+            legacy.asciiResolution === LEGACY_DEFAULT_RESOLUTION ? null : legacy.asciiResolution,
           customCharset: legacy.customCharset === LEGACY_DEFAULT_CHARSET ? '' : legacy.customCharset || '',
         });
         persistSettings(migrated);
@@ -133,6 +158,8 @@ function loadSettings() {
           visualizer: true,
           visualMode: legacy.asciiFilter === false ? 'fluid' : 'auto',
           hybridGlow: null,
+          asciiResolution:
+            legacy.asciiResolution === LEGACY_DEFAULT_RESOLUTION ? null : legacy.asciiResolution,
           customCharset: legacy.customCharset === LEGACY_DEFAULT_CHARSET ? '' : legacy.customCharset || '',
           zenDelay: legacy.zenDelay === 16 ? 30 : legacy.zenDelay,
         });
@@ -173,6 +200,7 @@ export function resetSettings() {
   currentSettings = getDefaultSettings();
   try {
     window.localStorage.removeItem(SETTINGS_KEY);
+    window.localStorage.removeItem(LEGACY_V3_KEY);
     window.localStorage.removeItem(LEGACY_V2_KEY);
     window.localStorage.removeItem(LEGACY_V1_KEY);
   } catch (_) {

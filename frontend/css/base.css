@@ -98,7 +98,7 @@ a {
   pointer-events: none;
   background: var(--bg-color);
   opacity: 1;
-  transition: opacity 0.85s ease;
+  transition: opacity 1.2s ease;
 }
 
 /* Gentle dimming in fluid & hybrid modes while UI chrome is visible; lifts smoothly in Zen Mode */
@@ -124,6 +124,27 @@ body.viz-mode-hybrid.zen-active #canvas {
   z-index: 1;
   display: block;
   pointer-events: none;
+}
+
+/* Subtle non-interactive side/edge vignette behind floating panels so central fractals stay crisp; fades in Zen Mode */
+#edge-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 1.2s ease;
+  background:
+    linear-gradient(
+      90deg,
+      rgba(0, 0, 0, 0.54) 0%,
+      rgba(0, 0, 0, 0.24) 17%,
+      rgba(0, 0, 0, 0) 32%,
+      rgba(0, 0, 0, 0) 68%,
+      rgba(0, 0, 0, 0.24) 83%,
+      rgba(0, 0, 0, 0.54) 100%
+    ),
+    radial-gradient(ellipse 68% 72% at 50% 48%, rgba(0, 0, 0, 0) 56%, rgba(0, 0, 0, 0.34) 100%);
 }
 
 /* Subtle framed background track title card (mobile / non-ASCII fallback) */

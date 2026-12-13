@@ -34,6 +34,7 @@
   <canvas id="ascii" aria-hidden="true"></canvas>
   <pre id="ascii-left" class="ascii-edge" aria-hidden="true" hidden></pre>
   <pre id="ascii-right" class="ascii-edge" aria-hidden="true" hidden></pre>
+  <div id="edge-vignette" aria-hidden="true"></div>
   <div id="title-card" aria-hidden="true" hidden>
     <div id="title-card-station" class="title-card-station"></div>
     <div id="title-card-artist" class="title-card-artist"></div>
@@ -372,9 +373,10 @@
                 <input type="text" id="set-charset" placeholder="auto (station default)" maxlength="20" spellcheck="false" />
               </label>
               <p class="setting-note">
-                In <strong>auto</strong> mode each station selects its own curated preset pool, charset, and render mode
-                (PULSE in fluid WebGL, FUZZ/NOCTURNE/GROOVE in hybrid on desktop, RIOT/ASPHALT in pure ASCII).
-                Leave custom_charset empty to use each station's default charset. Disabling visualizer detaches Web Audio.
+                In <strong>auto</strong> mode each station uses its own curated preset pool, charset, grid density, and render mode
+                (PULSE/FUZZ/NOCTURNE/GROOVE in hybrid on desktop with Zen Mode glow boost, RIOT/ASPHALT in pure ASCII; fluid WebGL
+                is also available manually above). Leave custom_charset empty to use each station's default charset. Disabling
+                visualizer detaches Web Audio.
               </p>
             </div>
 
@@ -572,10 +574,10 @@
           </span>
         </label>
         <label class="dev-row">
-          <span>resolution (2-32)</span>
+          <span>resolution (4-32)</span>
           <span class="dev-range-wrap">
-            <input type="range" id="dev-ascii-res" min="2" max="32" step="1" value="10" />
-            <span id="dev-ascii-res-val" class="dev-range-val">10px</span>
+            <input type="range" id="dev-ascii-res" min="4" max="32" step="0.5" value="9.5" />
+            <span id="dev-ascii-res-val" class="dev-range-val">auto</span>
           </span>
         </label>
         <label class="dev-row">
@@ -593,6 +595,7 @@
         </label>
         <div class="dev-actions">
           <button type="button" id="dev-next-preset" class="dev-btn">[ NEXT PRESET ]</button>
+          <button type="button" id="dev-copy-preset" class="dev-btn">[ COPY PRESET ]</button>
         </div>
       </section>
     </div>

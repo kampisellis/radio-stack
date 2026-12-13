@@ -59,9 +59,13 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
   // Status & actions
   const rendererStatusEl = document.getElementById('dev-renderer-status');
   const nextPresetBtn = document.getElementById('dev-next-preset');
+  const copyPresetBtn = document.getElementById('dev-copy-preset');
   const resetPaletteBtn = document.getElementById('dev-reset-palette');
   const copyJsonBtn = document.getElementById('dev-copy-json');
   const jsonPreviewEl = document.getElementById('dev-theme-json');
+
+  let lastRendererInfo = null;
+  let copyPresetTimer = null;
 
   function currentThemeObject() {
     const st = getCurrentStation();
@@ -112,8 +116,10 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
         : `${Math.round(displayGlow * 100)}%*`;
     }
 
-    if (asciiResInput) asciiResInput.value = String(s.asciiResolution);
-    if (asciiResVal) asciiResVal.textContent = `${s.asciiResolution}px`;
+    const hasResOverride = typeof s.asciiResolution === 'number' && Number.isFinite(s.asciiResolution);
+    const displayRes = hasResOverride ? s.asciiResolution : profile.asciiFontSize || 9.5;
+    if (asciiResInput) asciiResInput.value = String(displayRes);
+    if (asciiResVal) asciiResVal.textContent = hasResOverride ? `${displayRes}px` : `${displayRes}px*`;
     if (asciiContoursCb) asciiContoursCb.checked = Boolean(s.asciiContours);
     if (asciiCharsetInput && document.activeElement !== asciiCharsetInput) {
       asciiCharsetInput.value = s.customCharset || '';
@@ -171,7 +177,7 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
 
   if (asciiResInput) {
     asciiResInput.addEventListener('input', () => {
-      const val = Math.max(2, Math.min(32, Math.round(Number(asciiResInput.value) || 10)));
+      const val = Math.round(Math.max(4, Math.min(32, Number(asciiResInput.value) || 9.5)) * 2) / 2;
       if (asciiResVal) asciiResVal.textContent = `${val}px`;
       updateSettings({ asciiResolution: val });
     });
@@ -202,6 +208,44 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
   if (nextPresetBtn) {
     nextPresetBtn.addEventListener('click', () => {
       if (onNextPreset) onNextPreset();
+    });
+  }
+
+  if (copyPresetBtn) {
+    copyPresetBtn.addEventListener('click', async () => {
+      const st = getCurrentStation();
+      const slug = (st && st.slug) || (lastRendererInfo && lastRendererInfo.stationSlug) || 'unknown';
+      const preset = (lastRendererInfo && lastRendererInfo.presetName) || 'none';
+      const text = `station: ${slug} | preset: ${preset}`;
+      let copied = false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        }
+      } catch (_) {
+        // Fallback below when Clipboard API is unavailable or denied
+      }
+      if (!copied) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          copied = Boolean(document.execCommand('copy'));
+          ta.remove();
+        } catch (_) {
+          // Ignore clipboard errors
+        }
+      }
+      if (copied) {
+        copyPresetBtn.textContent = '[ COPIED ]';
+        if (copyPresetTimer !== null) window.clearTimeout(copyPresetTimer);
+        copyPresetTimer = window.setTimeout(() => {
+          copyPresetTimer = null;
+          copyPresetBtn.textContent = '[ COPY PRESET ]';
+        }, 1400);
+      }
     });
   }
 
@@ -286,8 +330,20 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
       syncPaletteInputs();
       syncVisualInputs(getSettings());
     },
-    updateRendererStatus({ mode, effectiveMode, configuredMode, profileLabel, hybridGlow, presetName }) {
-      if (!rendererStatusEl) return;
+    updateRendererStatus(info) {
+      lastRendererInfo = info || null;
+      if (!rendererStatusEl || !info) return;
+      const {
+        mode,
+        effectiveMode,
+        configuredMode,
+        profileLabel,
+        hybridGlow,
+        zenGlow,
+        asciiFontSize,
+        poolSize,
+        presetName,
+      } = info;
       const engineLabel =
         mode === 'butterchurn-wasm'
           ? 'Butterchurn WASM'
@@ -296,9 +352,16 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
             : mode === '2d-loading'
               ? 'Loading WASM...'
               : 'OFF';
-      const glowPart = effectiveMode === 'hybrid' ? ` (${Math.round((hybridGlow || 0) * 100)}% glow)` : '';
+      const glowPart =
+        effectiveMode === 'hybrid'
+          ? ` (${Math.round((hybridGlow || 0) * 100)}%→${Math.round((zenGlow || hybridGlow || 0) * 100)}% zen)`
+          : '';
+      const gridPart = effectiveMode === 'ascii' || effectiveMode === 'hybrid' ? ` ${asciiFontSize || 9.5}px` : '';
       const cfgPart = configuredMode === 'auto' ? ' [auto]' : '';
-      const profilePart = profileLabel ? ` | ${profileLabel}: ${effectiveMode || 'off'}${glowPart}${cfgPart}` : '';
+      const poolPart = poolSize ? ` (${poolSize} presets)` : '';
+      const profilePart = profileLabel
+        ? ` | ${profileLabel}: ${effectiveMode || 'off'}${glowPart}${gridPart}${cfgPart}${poolPart}`
+        : '';
       const presetPart = presetName ? `\nPreset: ${presetName}` : '';
       rendererStatusEl.textContent = `${engineLabel}${profilePart}${presetPart}`;
     },

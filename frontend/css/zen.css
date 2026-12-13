@@ -22,6 +22,11 @@ body.zen-active #cover-container {
   transition: opacity 0.85s ease;
 }
 
+body.zen-active #edge-vignette {
+  opacity: 0;
+  transition: opacity 1.2s ease;
+}
+
 body.zen-active #panels-wrapper .panel,
 body.zen-active #bottom-status-bar,
 body.zen-active #channel-selector > * {
