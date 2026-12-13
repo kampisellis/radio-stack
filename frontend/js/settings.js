@@ -1,6 +1,7 @@
 /* settings.js — persisted user preferences + device capability detection */
 
-const SETTINGS_KEY = 'radio_settings_v1';
+const SETTINGS_KEY = 'radio_settings_v2';
+const LEGACY_SETTINGS_KEY = 'radio_settings_v1';
 
 export function isTouchDevice() {
   if (typeof window === 'undefined') return false;
@@ -18,7 +19,7 @@ export function isIOSSafari() {
 export function getDefaultSettings() {
   const touch = isTouchDevice();
   return {
-    visualizer: !touch,
+    visualizer: true,
     asciiFilter: true,
     asciiResolution: 10,
     asciiContours: false,
@@ -30,7 +31,7 @@ export function getDefaultSettings() {
     panelHearts: true,
     panelCover: true,
     zenMode: !touch,
-    zenDelay: 16,
+    zenDelay: 30,
     metadataDelay: 4.5,
     volume: 0.8,
   };
@@ -81,8 +82,24 @@ const subscribers = new Set();
 function loadSettings() {
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return getDefaultSettings();
-    return sanitizeSettings(JSON.parse(raw));
+    if (raw) {
+      return sanitizeSettings(JSON.parse(raw));
+    }
+    // Migrate v1 user preferences while adopting v2 defaults (mobile visualizer ON, zenDelay 30s)
+    const legacyRaw = window.localStorage.getItem(LEGACY_SETTINGS_KEY);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw);
+      if (legacy && typeof legacy === 'object') {
+        const migrated = sanitizeSettings({
+          ...legacy,
+          visualizer: true,
+          zenDelay: legacy.zenDelay === 16 ? 30 : legacy.zenDelay,
+        });
+        persistSettings(migrated);
+        return migrated;
+      }
+    }
+    return getDefaultSettings();
   } catch (_) {
     return getDefaultSettings();
   }
@@ -115,6 +132,7 @@ export function resetSettings() {
   currentSettings = getDefaultSettings();
   try {
     window.localStorage.removeItem(SETTINGS_KEY);
+    window.localStorage.removeItem(LEGACY_SETTINGS_KEY);
   } catch (_) {
     // Ignore
   }

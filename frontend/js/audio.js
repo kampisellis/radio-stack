@@ -283,6 +283,12 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
 
   initMediaSession();
 
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && shouldPlay && audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+  });
+
   function play(mount, { withWebAudio = false } = {}) {
     if (mount) currentMount = mount;
     if (!currentMount) return;

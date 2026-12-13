@@ -1,11 +1,10 @@
-/* zen.css — smooth auto-fade of UI chrome after inactivity (Zen Mode) */
+/* zen.css — smooth auto-fade of UI chrome after inactivity (Zen Mode); keeps footer #trackbar visible */
 
 #channel-selector,
 #top-actions,
 #panels-wrapper,
 #bottom-status-bar,
-#cover-container,
-#trackbar {
+#cover-container {
   transition: opacity 0.25s ease;
 }
 
@@ -17,8 +16,7 @@ body.zen-active #channel-selector,
 body.zen-active #top-actions,
 body.zen-active #panels-wrapper,
 body.zen-active #bottom-status-bar,
-body.zen-active #cover-container,
-body.zen-active #trackbar {
+body.zen-active #cover-container {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.85s ease;

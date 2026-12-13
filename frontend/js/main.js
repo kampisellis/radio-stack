@@ -144,9 +144,15 @@ subscribeSettings((next) => {
   trackbar.updateProgress();
 });
 
+function syncStationHintLayout() {
+  const visible = Boolean(tutorialTooltip && !tutorialTooltip.hidden);
+  document.body.classList.toggle('has-station-hint', visible);
+}
+
 if (tutorialTooltip && isHintDismissed()) {
   tutorialTooltip.hidden = true;
 }
+syncStationHintLayout();
 
 function renderSiteBranding() {
   if (splashTitle) splashTitle.textContent = state.siteName;
@@ -192,7 +198,7 @@ function renderStreamStatus(status) {
   }
   if (pauseMessage && splashDismissed) {
     if (status === 'paused') {
-      pauseMessage.textContent = '[ PAUSED — PRESS SPACE OR CLICK PLAY ]';
+      pauseMessage.textContent = '[ PAUSED — CLICK ANYWHERE OR PRESS SPACE ]';
       pauseMessage.hidden = false;
     } else if (status === 'reconnecting') {
       pauseMessage.textContent = '[ SIGNAL LOST — RECONNECTING... ]';
@@ -263,9 +269,48 @@ if (currentChannelBtn) {
   });
 }
 
+function isBackgroundToggleTarget(target) {
+  if (!(target instanceof Element)) return false;
+  if (
+    target.closest('#channel-selector') ||
+    target.closest('#top-actions') ||
+    target.closest('.panel') ||
+    target.closest('#bottom-status-bar') ||
+    target.closest('#cover-container') ||
+    target.closest('#trackbar') ||
+    target.closest('#about-page') ||
+    target.closest('#report-modal') ||
+    target.closest('#dev-menu') ||
+    target.closest('#splash-screen') ||
+    target.closest('button, a, input, textarea, select, label')
+  ) {
+    return false;
+  }
+  return true;
+}
+
 document.addEventListener('click', (ev) => {
-  if (channelSelector && !channelSelector.contains(ev.target)) {
+  if (ev.defaultPrevented) return;
+  const dropdownWasOpen = Boolean(channelSelector && channelSelector.classList.contains('open'));
+  if (dropdownWasOpen && !channelSelector.contains(ev.target)) {
     toggleDropdown(false);
+    return;
+  }
+
+  if (
+    !splashDismissed ||
+    aboutModal.isOpen() ||
+    reportModal.isOpen() ||
+    devMenu.isOpen()
+  ) {
+    return;
+  }
+
+  const sel = window.getSelection ? window.getSelection().toString() : '';
+  if (sel && sel.length > 0) return;
+
+  if (isBackgroundToggleTarget(ev.target)) {
+    audio.togglePlay({ withWebAudio: getSettings().visualizer });
   }
 });
 
@@ -307,6 +352,7 @@ function selectStation(slug, { userInitiated = false } = {}) {
   if (userInitiated && tutorialTooltip && !tutorialTooltip.hidden) {
     tutorialTooltip.hidden = true;
     dismissHint();
+    syncStationHintLayout();
   }
 
   renderCurrentStationUI({ announce: changed });
@@ -346,7 +392,10 @@ function unlockFromSplash() {
 }
 
 if (splashScreen) {
-  splashScreen.addEventListener('click', unlockFromSplash);
+  splashScreen.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    unlockFromSplash();
+  });
   splashScreen.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' || ev.key === ' ') {
       ev.preventDefault();

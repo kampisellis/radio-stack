@@ -32,7 +32,17 @@
     padding: 4px 8px;
   }
 
+  #tutorial-tooltip .arrow {
+    font-size: 0;
+  }
+
+  #tutorial-tooltip .arrow::before {
+    content: '\2191';
+    font-size: 11px;
+  }
+
   #channel-dropdown {
+    top: 42px;
     width: min(280px, calc(100vw - 20px));
     min-width: 0;
   }
@@ -61,6 +71,11 @@
     gap: 8px;
     overflow-y: auto;
     pointer-events: auto;
+    transition: top 0.2s ease, opacity 0.25s ease;
+  }
+
+  body.has-station-hint #panels-wrapper {
+    top: 90px;
   }
 
   #right-panels {

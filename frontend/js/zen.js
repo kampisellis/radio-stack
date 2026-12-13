@@ -1,8 +1,8 @@
-/* zen.js — idle auto-fade controller wired to settings (2–300s, default 16s, off on touch) */
+/* zen.js — idle auto-fade controller wired to settings (2–300s, default 30s, off on touch) */
 
 export function createZenController({ isBlocked }) {
   let enabled = false;
-  let delaySec = 16;
+  let delaySec = 30;
   let timer = null;
   let zenActive = false;
 
@@ -36,7 +36,7 @@ export function createZenController({ isBlocked }) {
   function armTimer() {
     clearTimer();
     if (!enabled) return;
-    const ms = Math.max(2, Math.min(300, Math.round(Number(delaySec) || 16))) * 1000;
+    const ms = Math.max(2, Math.min(300, Math.round(Number(delaySec) || 30))) * 1000;
     timer = window.setTimeout(() => {
       timer = null;
       if (canEnterZen()) {
@@ -74,7 +74,7 @@ export function createZenController({ isBlocked }) {
     applySettings(s) {
       if (!s || typeof s !== 'object') return;
       enabled = Boolean(s.zenMode);
-      delaySec = Math.max(2, Math.min(300, Math.round(Number(s.zenDelay) || 16)));
+      delaySec = Math.max(2, Math.min(300, Math.round(Number(s.zenDelay) || 30)));
       if (!enabled) {
         clearTimer();
         exitZen();
