@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>radio muega</title>
+  <meta name="description" content="Self-hosted multi-station live web radio — 6 thematic stations, live chat, zero tracking." />
+  <meta name="theme-color" content="#000000" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <meta name="apple-mobile-web-app-title" content="radio muega" />
+
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="manifest" href="manifest.json" />
+
+  <!-- Synchronous anti-FOUC palette + mobile viewport boot (strict CSP: external script only) -->
+  <script src="js/boot.js"></script>
+
+  <!-- Modular stylesheets (order matters) -->
+  <link rel="stylesheet" href="css/base.css" />
+  <link rel="stylesheet" href="css/layout.css" />
+  <link rel="stylesheet" href="css/panels.css" />
+  <link rel="stylesheet" href="css/overlays.css" />
+  <link rel="stylesheet" href="css/about-panes.css" />
+  <link rel="stylesheet" href="css/zen.css" />
+  <link rel="stylesheet" href="css/dev.css" />
+  <link rel="stylesheet" href="css/mobile.css" />
+</head>
+
+<body>
+  <canvas id="canvas" aria-hidden="true"></canvas>
+  <canvas id="ascii" aria-hidden="true"></canvas>
+  <pre id="ascii-left" class="ascii-edge" aria-hidden="true" hidden></pre>
+  <pre id="ascii-right" class="ascii-edge" aria-hidden="true" hidden></pre>
+  <div id="title-card" aria-hidden="true" hidden>
+    <div id="title-card-station" class="title-card-station"></div>
+    <div id="title-card-artist" class="title-card-artist"></div>
+    <div id="title-card-track" class="title-card-track"></div>
+  </div>
+
+  <div id="audio-slot" hidden>
+    <audio id="radio" crossorigin="anonymous" playsinline preload="none"></audio>
+  </div>
+
+  <noscript>
+    <div class="noscript-banner">
+      <p>JavaScript is disabled. Direct audio playlists are still available:</p>
+      <p><a href="streams.m3u">streams.m3u</a> &middot; <a href="streams.json">streams.json</a></p>
+    </div>
+  </noscript>
+
+  <!-- Top-left: 6-station selector -->
+  <nav id="channel-selector" aria-label="Station selector">
+    <button type="button" id="current-channel" aria-haspopup="listbox" aria-expanded="false">
+      <span id="current-channel-name" class="notranslate" translate="no">loading...</span>
+      <span class="dropdown-arrow" aria-hidden="true">&#9660;</span>
+    </button>
+    <div id="tutorial-tooltip" role="note">
+      <span class="arrow" aria-hidden="true">&larr;</span> click here to change station
+    </div>
+    <div id="channel-dropdown" class="notranslate" translate="no" role="listbox" aria-label="Stations"></div>
+  </nav>
+
+  <!-- Top-right: modal shortcuts -->
+  <header id="top-actions">
+    <button type="button" id="stations-toggle" class="top-action-btn">[ STATIONS ]</button>
+    <button type="button" id="settings-toggle" class="top-action-btn">[ SETTINGS ]</button>
+    <button type="button" id="about-toggle" class="top-action-btn">[ ABOUT ]</button>
+  </header>
+
+  <!-- Floating collapsible corner panels (clean center) -->
+  <main id="panels-wrapper">
+    <section id="history-container" class="panel" data-panel="history" aria-label="Recently played">
+      <div class="panel-header">
+        <h3>
+          <button type="button" class="expand-btn" data-action="expand" title="Expand / shrink panel">[&larr;&rarr;]</button>
+          <span class="panel-title">RECENTLY_PLAYED</span>
+        </h3>
+        <button type="button" class="collapse-btn" data-action="collapse" title="Collapse / open panel" aria-expanded="true">-</button>
+      </div>
+      <div class="panel-body">
+        <ul id="history-list">
+          <li class="muted-entry">Loading...</li>
+        </ul>
+      </div>
+    </section>
+
+    <aside id="right-panels">
+      <section id="chat-container" class="panel" data-panel="chat" aria-label="Live chat">
+        <div class="panel-header">
+          <h3>
+            <button type="button" class="expand-btn" data-action="expand" title="Expand / shrink panel">[&larr;&rarr;]</button>
+            <span class="panel-title">CHAT</span>
+          </h3>
+          <button type="button" class="collapse-btn" data-action="collapse" title="Collapse / open panel" aria-expanded="true">-</button>
+        </div>
+        <div class="panel-body">
+          <div id="chat-messages" role="log" aria-live="polite"></div>
+          <div id="chat-feedback" class="panel-feedback" role="status" hidden></div>
+          <div id="kaomoji-picker" hidden>
+            <div id="kaomoji-grid" role="group" aria-label="Kaomojis"></div>
+          </div>
+          <form id="chat-inputs" autocomplete="off">
+            <input type="text" id="chat-username" placeholder="username" maxlength="24" aria-label="Username" />
+            <input type="text" id="chat-input" placeholder="message" maxlength="280" aria-label="Message" />
+            <button type="button" id="chat-kaomoji" class="notranslate" translate="no" title="Kaomojis" aria-controls="kaomoji-picker" aria-expanded="false">^_^</button>
+            <button type="submit" id="chat-send" title="Send message">&gt;</button>
+          </form>
+        </div>
+      </section>
+
+      <section id="hearts-container" class="panel" data-panel="hearts" aria-label="Hearted tracks">
+        <div class="panel-header">
+          <h3>
+            <button type="button" class="expand-btn" data-action="expand" title="Expand / shrink panel">[&larr;&rarr;]</button>
+            <span class="panel-title">&lt;3_TRACKS</span>
+          </h3>
+          <button type="button" class="collapse-btn" data-action="collapse" title="Collapse / open panel" aria-expanded="true">-</button>
+        </div>
+        <div class="panel-body">
+          <div id="hearts-messages" role="log" aria-live="polite"></div>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <!-- Bottom-left: live listeners & stream state -->
+  <div id="bottom-status-bar">
+    <div id="listeners-container">
+      <span class="pulse-dot" id="live-dot" aria-hidden="true"></span>
+      <div class="listeners-text">
+        <div>
+          <span id="listeners-count">0</span> listener(s)
+          <span id="stream-status-badge" class="stream-status-badge" hidden></span>
+        </div>
+        <div class="local-listeners">
+          <span id="listeners-local-count">0</span> @ <span id="listeners-local-name">---</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom-right: square album cover -->
+  <div id="cover-container" aria-label="Album cover">
+    <img id="cover-art" src="" alt="Album cover" hidden />
+    <div id="cover-placeholder" aria-hidden="true">
+      <span id="cover-placeholder-slug">---</span>
+      <span class="cover-placeholder-sub">NO COVER</span>
+    </div>
+  </div>
+
+  <!-- Splash screen (1 click/tap unlocks audio playback) -->
+  <div id="splash-screen" role="dialog" aria-modal="true" aria-labelledby="splash-title" tabindex="0">
+    <div class="splash-inner">
+      <h1 id="splash-title" class="notranslate" translate="no">radio muega</h1>
+      <pre id="splash-ascii" aria-hidden="true">
+  +-----------------------------------+
+  |  [ LIVE MULTI-STATION BROADCAST ] |
+  |  ====|||||=======|||||=======|||| |
+  +-----------------------------------+
+      </pre>
+      <div id="splash-text">loading signal ...</div>
+    </div>
+  </div>
+
+  <!-- Pause / reconnect subtle notice -->
+  <div id="pause-message" role="status" aria-live="polite" hidden></div>
+
+  <!-- Full-width footer trackbar -->
+  <footer id="trackbar">
+    <div id="track-progress" aria-hidden="true">
+      <div id="track-progress-fill"></div>
+    </div>
+
+    <button type="button" id="play-toggle-btn" title="Play / Pause (Space)" aria-label="Play or pause stream">[ || ]</button>
+
+    <div class="track-scroller">
+      <span id="track-info" class="notranslate" translate="no">Loading stream...</span>
+    </div>
+
+    <div id="volume-control" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="80" title="Click, drag, or scroll to adjust volume">
+      <span id="vol-bar">[||||||||||||||||----]</span><span id="vol-text">80%</span>
+    </div>
+
+    <div class="trackbar-actions">
+      <button type="button" id="chat-heart" title="Heart this track">&lt;3</button>
+      <button type="button" id="copy-track-btn" title="Copy track info" aria-label="Copy track info">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="9" width="13" height="13" rx="0" ry="0"></rect>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+        </svg>
+      </button>
+      <button type="button" id="report-track-btn" title="Report this track" aria-label="Report this track">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+          <line x1="12" y1="9" x2="12" y2="13"></line>
+          <line x1="12" y1="17" x2="12.01" y2="17"></line>
+        </svg>
+        <span id="report-tooltip">report this track</span>
+      </button>
+    </div>
+  </footer>
+
+  <!-- Fullscreen System Information Modal -->
+  <div id="about-page" role="dialog" aria-modal="true" aria-labelledby="about-site-title" hidden>
+    <div class="about-header">
+      <h2 id="about-site-title" class="notranslate" translate="no">radio muega</h2>
+      <button type="button" id="about-close">[ CLOSE ]</button>
+    </div>
+
+    <div class="about-layout">
+      <aside class="about-sidebar" role="tablist" aria-label="System sections">
+        <button type="button" class="about-tab active" role="tab" aria-selected="true" data-target="tab-index">[00] INDEX</button>
+        <button type="button" class="about-tab" role="tab" aria-selected="false" data-target="tab-manifest">[01] MANIFESTO</button>
+        <button type="button" class="about-tab" role="tab" aria-selected="false" data-target="tab-stations">[02] STATIONS</button>
+        <button type="button" class="about-tab" role="tab" aria-selected="false" data-target="tab-settings">[03] SETTINGS</button>
+        <button type="button" class="about-tab" role="tab" aria-selected="false" data-target="tab-credits">[04] CREDITS</button>
+        <button type="button" class="about-tab" role="tab" aria-selected="false" data-target="tab-logs">[05] LOGS</button>
+      </aside>
+
+      <div class="about-content">
+        <button type="button" id="about-back">&lsaquo; INDEX</button>
+
+        <!-- TAB 00: INDEX -->
+        <section id="tab-index" class="about-pane active" role="tabpanel">
+          <h3>SYSTEM_INDEX</h3>
+          <div class="pane-scroll">
+            <div class="index-grid">
+              <button type="button" class="index-card" data-target="tab-manifest">
+                <pre class="ascii-icon" aria-hidden="true">
+      .---.
+     /  o  \
+    |  /|\  |
+    | / | \ |
+   =============
+    | |   | |
+    |_|___|_|
+                </pre>
+                <span class="card-title">[01] MANIFESTO</span>
+              </button>
+
+              <button type="button" class="index-card" data-target="tab-stations">
+                <pre class="ascii-icon" aria-hidden="true">
+        |
+     .--+--.
+     |  |  |
+     '--|--'
+        |
+   .----+----.
+   | ==   == |
+   '---------'
+                </pre>
+                <span class="card-title">[02] STATIONS</span>
+              </button>
+
+              <button type="button" class="index-card" data-target="tab-settings">
+                <pre class="ascii-icon" aria-hidden="true">
+    .-------.
+   /  .---.  \
+  |  |  *  |  |
+   \  '---'  /
+    '-------'
+   [==|===|==]
+                </pre>
+                <span class="card-title">[03] SETTINGS</span>
+              </button>
+
+              <button type="button" class="index-card" data-target="tab-credits">
+                <pre class="ascii-icon" aria-hidden="true">
+    /\     /\
+   /  \___/  \
+  |  (o) (o)  |
+  |     ^     |
+   \  '---'  /
+    '-------'
+                </pre>
+                <span class="card-title">[04] CREDITS</span>
+              </button>
+
+              <button type="button" class="index-card" data-target="tab-logs">
+                <pre class="ascii-icon" aria-hidden="true">
+         //
+        //
+       //
+      //
+     //
+    //
+   ''
+                </pre>
+                <span class="card-title">[05] LOGS</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 01: MANIFESTO -->
+        <section id="tab-manifest" class="about-pane" role="tabpanel" hidden>
+          <h3>MANIFESTO</h3>
+          <div class="pane-scroll prose-content">
+            <p>
+              This is an independent, self-hosted web radio running directly from a home server.
+              No algorithms, no engagement traps, no accounts, no trackers, and no ads.
+            </p>
+            <p>
+              Every station pulls from a curated local library shuffled cleanly without endless loops.
+              Drop a folder, wait a couple of minutes, and the signal adapts automatically.
+            </p>
+            <p class="manifesto-highlight">
+              Six frequencies. One open stream. Tune in from a browser, a phone, or any external player.
+            </p>
+            <p>
+              Listen together in real time, share tracks you love with <strong>&lt;3</strong>,
+              or just let the broadcast run in the background late at night.
+            </p>
+          </div>
+        </section>
+
+        <!-- TAB 02: STATIONS -->
+        <section id="tab-stations" class="about-pane" role="tabpanel" hidden>
+          <h3>STATIONS</h3>
+          <div class="pane-scroll">
+            <p class="pane-intro">Select a frequency to tune in immediately.</p>
+            <div id="station-profiles" class="station-profiles"></div>
+          </div>
+        </section>
+
+        <!-- TAB 03: SETTINGS -->
+        <section id="tab-settings" class="about-pane" role="tabpanel" hidden>
+          <h3>SYSTEM_SETTINGS</h3>
+          <div class="pane-scroll">
+            <p class="pane-intro">&gt; user preferences module loaded...</p>
+
+            <div class="settings-group">
+              <h4>[ EXTERNAL_STREAMS ]</h4>
+              <div class="export-links">
+                <a class="retro-link-btn" href="streams.m3u" target="_blank" rel="noopener">[ DOWNLOAD streams.m3u ]</a>
+                <a class="retro-link-btn" href="streams.json" target="_blank" rel="noopener">[ VIEW streams.json ]</a>
+              </div>
+              <div id="station-exports" class="station-exports"></div>
+            </div>
+
+            <div class="settings-group">
+              <h4>[ VISUALS ]</h4>
+              <label class="setting-row">
+                <span class="setting-name">visualizer</span>
+                <input type="checkbox" id="set-visualizer" class="retro-checkbox" />
+                <span class="retro-toggle-label" data-on="[ ON ]" data-off="[ OFF ]"></span>
+              </label>
+              <label class="setting-row">
+                <span class="setting-name">ascii_contours</span>
+                <input type="checkbox" id="set-edges" class="retro-checkbox" />
+                <span class="retro-toggle-label" data-on="[ ON ]" data-off="[ OFF ]"></span>
+              </label>
+              <label class="setting-row">
+                <span class="setting-name">title_card</span>
+                <input type="checkbox" id="set-title-card" class="retro-checkbox" />
+                <span class="retro-toggle-label" data-on="[ ON ]" data-off="[ OFF ]"></span>
+              </label>
+              <label class="setting-row">
+                <span class="setting-name">custom_charset :</span>
+                <input type="text" id="set-charset" value=" .:-=+*#%@" maxlength="20" spellcheck="false" />
+              </label>
+              <p class="setting-note">
+                On touch devices, the visualizer defaults to OFF to preserve iOS/mobile lock-screen playback.
+                Disabling it detaches the Web Audio context automatically.
+              </p>
+            </div>
+
+            <div class="settings-group">
+              <h4>[ UI PANELS ]</h4>
+              <label class="setting-row">
+                <span class="setting-name">recently_played</span>
+                <input type="checkbox" id="set-panel-history" class="retro-checkbox" />
+                <span class="retro-toggle-label" data-on="[ SHOW ]" data-off="[ HIDE ]"></span>
+              </label>
+              <label class="setting-row">
+                <span class="setting-name">chat</span>
+                <input type="checkbox" id="set-panel-chat" class="retro-checkbox" />
+                <span class="retro-toggle-label" data-on="[ SHOW ]" data-off="[ HIDE ]"></span>
+              </label>
+              <label class="setting-row">
+                <span class="setting-name">&lt;3_tracks</span>
+                <input type="checkbox" id="set-panel-hearts" class="retro-checkbox" />
+                <span class="retro-toggle-label" data-on="[ SHOW ]" data-off="[ HIDE ]"></span>
+              </label>
+              <label class="setting-row">
+                <span class="setting-name">album cover</span>
+                <input type="checkbox" id="set-panel-cover" class="retro-checkbox" />
+                <span class="retro-toggle-label" data-on="[ SHOW ]" data-off="[ HIDE ]"></span>
+              </label>
+            </div>
+
+            <div class="settings-group">
+              <h4>[ ZEN MODE ]</h4>
+              <label class="setting-row">
+                <span class="setting-name">auto-fade UI when idle</span>
+                <input type="checkbox" id="set-zen-mode" class="retro-checkbox" />
+                <span class="retro-toggle-label" data-on="[ ON ]" data-off="[ OFF ]"></span>
+              </label>
+              <label class="setting-row">
+                <span class="setting-name">idle delay (seconds) :</span>
+                <input type="number" id="set-zen-delay" min="2" max="300" step="1" value="16" />
+              </label>
+              <p class="setting-note">
+                Fades out the UI chrome after inactivity so only the visuals remain.
+                Move the mouse or press any key to restore immediately. Off by default on touch devices.
+              </p>
+            </div>
+
+            <div class="settings-group">
+              <h4>[ STREAM SYNC ]</h4>
+              <label class="setting-row">
+                <span class="setting-name">metadata delay offset (s) :</span>
+                <input type="number" id="set-meta-delay" min="0" max="15" step="0.5" value="4.5" />
+              </label>
+              <p class="setting-note">
+                Compensates for audio buffer latency so the progress bar aligns closely with what you hear.
+              </p>
+            </div>
+
+            <div class="settings-group settings-reset-group">
+              <button type="button" id="set-reset-btn" class="danger-btn">[ RESET TO DEFAULTS ]</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 04: CREDITS -->
+        <section id="tab-credits" class="about-pane" role="tabpanel" hidden>
+          <h3>CREDITS_AND_STACK</h3>
+          <div class="pane-scroll prose-content">
+            <p>Built as a pure, declarative self-hosted broadcast stack running on NixOS.</p>
+            <p><strong>core infrastructure :</strong></p>
+            <ul>
+              <li><strong>Liquidsoap</strong> &mdash; multi-station audio automation &amp; crossfading</li>
+              <li><strong>Icecast2</strong> &mdash; live MP3 stream distribution</li>
+              <li><strong>radio-api (Go + SQLite)</strong> &mdash; deck shuffle, live SSE, chat, &lt;3_tracks &amp; cover cache</li>
+              <li><strong>FFmpeg / FFprobe</strong> &mdash; album cover extraction &amp; duration probing</li>
+              <li><strong>Butterchurn WASM</strong> &mdash; self-hosted MilkDrop WebGL2/WASM visualizer + ASCII post-processing</li>
+              <li><strong>Vanilla HTML5 / CSS / ES Modules</strong> &mdash; zero external CDNs, strict CSP</li>
+            </ul>
+            <p class="credits-signoff">~ self-hosted signal / zero trackers ~</p>
+          </div>
+        </section>
+
+        <!-- TAB 05: LOGS -->
+        <section id="tab-logs" class="about-pane" role="tabpanel" hidden>
+          <h3>LOGS (UPDATES)</h3>
+          <div class="pane-scroll">
+            <div id="changelog" class="changelog-list"></div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div class="about-footer">
+      <span class="about-footer-text" id="about-footer-status">// self-hosted broadcast node</span>
+    </div>
+  </div>
+
+  <!-- Track Report Modal -->
+  <div id="report-modal" role="dialog" aria-modal="true" aria-labelledby="report-modal-title" hidden>
+    <div class="report-modal-box">
+      <h3 id="report-modal-title">REPORT_TRACK</h3>
+
+      <div class="report-field">
+        <span class="report-label">Active track:</span>
+        <div id="report-active-track" class="report-readonly-box">---</div>
+      </div>
+
+      <fieldset id="report-reason-group" class="report-field">
+        <legend>Reason:</legend>
+        <label class="report-radio-row">
+          <input type="radio" name="report-reason" value="wrong_station" />
+          <span>this track is in the wrong station</span>
+        </label>
+        <label class="report-radio-row">
+          <input type="radio" name="report-reason" value="offensive" />
+          <span>this track is offensive</span>
+        </label>
+        <label class="report-radio-row">
+          <input type="radio" name="report-reason" value="other" />
+          <span>other</span>
+        </label>
+      </fieldset>
+
+      <fieldset id="report-target-group" class="report-field" hidden>
+        <legend>Suggested station:</legend>
+        <div id="report-target-options" class="report-target-options"></div>
+      </fieldset>
+
+      <div id="report-note-group" class="report-field" hidden>
+        <label for="report-other-text" class="report-label">
+          Note (<span id="report-note-count">0</span>/200):
+        </label>
+        <input type="text" id="report-other-text" maxlength="200" placeholder="describe the issue..." autocomplete="off" />
+      </div>
+
+      <div id="report-feedback" class="report-feedback" role="status" hidden></div>
+
+      <div class="report-modal-actions">
+        <button type="button" id="report-cancel-btn">[ CANCEL ]</button>
+        <button type="button" id="report-submit-btn">[ SUBMIT REPORT ]</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden Dev Menu (toggle with key 'E') -->
+  <aside id="dev-menu" role="dialog" aria-label="Developer visual and theme editor" hidden>
+    <div class="dev-header">
+      <h3 id="dev-menu-title">DEV_MENU</h3>
+      <button type="button" id="dev-close">[ CLOSE (E) ]</button>
+    </div>
+    <div class="dev-body">
+      <section class="dev-section">
+        <h4>[ STATION_PALETTE ]</h4>
+        <label class="dev-color-row">
+          <span>accent (UI)</span>
+          <input type="color" id="dev-accent-picker" value="#ff2a2a" aria-label="Accent color picker" />
+          <input type="text" id="dev-accent-hex" value="#ff2a2a" maxlength="7" spellcheck="false" aria-label="Accent hex color" />
+        </label>
+        <label class="dev-color-row">
+          <span>bg</span>
+          <input type="color" id="dev-bg-picker" value="#000000" aria-label="Background color picker" />
+          <input type="text" id="dev-bg-hex" value="#000000" maxlength="7" spellcheck="false" aria-label="Background hex color" />
+        </label>
+        <label class="dev-color-row">
+          <span>menuBg</span>
+          <input type="color" id="dev-menu-bg-picker" value="#1a0000" aria-label="Menu background picker" />
+          <input type="text" id="dev-menu-bg-hex" value="#1a0000" maxlength="7" spellcheck="false" aria-label="Menu background hex color" />
+        </label>
+        <label class="dev-color-row">
+          <span>menuText</span>
+          <input type="color" id="dev-menu-text-picker" value="#ff2a2a" aria-label="Menu text picker" />
+          <input type="text" id="dev-menu-text-hex" value="#ff2a2a" maxlength="7" spellcheck="false" aria-label="Menu text hex color" />
+        </label>
+        <div class="dev-actions">
+          <button type="button" id="dev-reset-palette" class="dev-btn">[ RESET PALETTE ]</button>
+          <button type="button" id="dev-copy-json" class="dev-btn">[ COPY THEME JSON ]</button>
+        </div>
+        <pre id="dev-theme-json" class="dev-json-preview"></pre>
+      </section>
+
+      <section class="dev-section">
+        <h4>[ ASCII_&_VISUALIZER ]</h4>
+        <div id="dev-renderer-status" class="dev-status-box">Visualizer status</div>
+        <label class="dev-row">
+          <span>ascii filter</span>
+          <input type="checkbox" id="dev-ascii-filter" class="retro-checkbox" />
+          <span class="retro-toggle-label" data-on="[ ON ]" data-off="[ OFF ]"></span>
+        </label>
+        <label class="dev-row">
+          <span>resolution (2-32)</span>
+          <span class="dev-range-wrap">
+            <input type="range" id="dev-ascii-res" min="2" max="32" step="1" value="10" />
+            <span id="dev-ascii-res-val" class="dev-range-val">10px</span>
+          </span>
+        </label>
+        <label class="dev-row">
+          <span>ascii_contours</span>
+          <input type="checkbox" id="dev-ascii-contours" class="retro-checkbox" />
+          <span class="retro-toggle-label" data-on="[ ON ]" data-off="[ OFF ]"></span>
+        </label>
+        <label class="dev-row">
+          <span>charset (max 20)</span>
+          <input type="text" id="dev-ascii-charset" class="dev-text-input" maxlength="20" spellcheck="false" value=" .:-=+*#%@" />
+        </label>
+        <label class="dev-row">
+          <span>edge ASCII text</span>
+          <input type="text" id="dev-edge-text" class="dev-text-input" maxlength="64" spellcheck="false" value="│░▒▓█▓▒░│" />
+        </label>
+        <div class="dev-actions">
+          <button type="button" id="dev-next-preset" class="dev-btn">[ NEXT PRESET ]</button>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+
+</html>

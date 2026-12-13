@@ -1,0 +1,36 @@
+[
+  {
+    "date": "2026-12-13",
+    "version": "v0.4.0",
+    "title": "Stage 4 — Butterchurn WASM, ASCII Canvas, Zen Mode & Dev Menu",
+    "entries": [
+      "Pinned Butterchurn WASM (onlyUseWASM: true) with 93-preset pack packaged declaratively via Nix, zero external CDNs.",
+      "Live #ascii post-processing canvas with custom charset, resolution (2–32), contour edge overlays (#ascii-left / #ascii-right), and subtle track title card.",
+      "Zen Mode auto-fade after configurable idle delay (2–300s, default 16s, off on touch devices).",
+      "Hidden Dev Menu (key E) with live per-station palette overrides, ASCII controls, preset switcher, and theme JSON export.",
+      "Strict CSP verification ('wasm-unsafe-eval', zero inline scripts/styles) mirrored directly in MOCK_MODE."
+    ]
+  },
+  {
+    "date": "2026-12-13",
+    "version": "v0.3.0",
+    "title": "Stage 3 — Core Frontend & Live SSE",
+    "entries": [
+      "6-station terminal UI with dynamic per-station palettes and anti-FOUC boot.",
+      "Native SSE client with automatic GET /api/state resync on reconnect.",
+      "Collapsible RECENTLY_PLAYED, CHAT (with kaomoji picker), <3_TRACKS, and Album Cover panels.",
+      "Lazy Web Audio API with 2D canvas spectrum fallback and iOS lock-screen audio element detach.",
+      "Media Session metadata & controls, stream reconnect watchdog, and report modal."
+    ]
+  },
+  {
+    "date": "2026-12-13",
+    "version": "v0.2.0",
+    "title": "Stage 2 — Go Companion API & SQLite Deck Engine",
+    "entries": [
+      "Pure-Go radio-api with WAL SQLite, Fisher-Yates deck shuffle, and hardened FFmpeg/FFprobe extractor.",
+      "Built-in MOCK_MODE with synthetic audio streams and localhost allowlist for local development.",
+      "Static frontend serving with directory listings strictly disabled."
+    ]
+  }
+]

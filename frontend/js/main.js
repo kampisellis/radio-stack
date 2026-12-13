@@ -1,0 +1,426 @@
+/* main.js — application entrypoint wiring state, SSE, audio, Butterchurn WASM + ASCII visualizer, Zen Mode, Dev Menu, and UI */
+
+import { getSettings, subscribeSettings } from './settings.js';
+import {
+  state,
+  fetchState,
+  hydrateState,
+  getCurrentStation,
+  getEffectiveStationTheme,
+  applyStationTheme,
+  saveStationSlug,
+  isHintDismissed,
+  dismissHint,
+  applyListenersUpdate,
+  applyTrackUpdate,
+  appendChatMessage,
+  removeChatMessage,
+  clearChatMessages,
+  prependHeartItem,
+  formatTrackShort,
+} from './state.js';
+import { createSSEClient } from './sse.js';
+import { createAudioEngine } from './audio.js';
+import { createVisualizer } from './visualizer.js';
+import { createZenController } from './zen.js';
+import { initDevMenu } from './dev.js';
+import { initPanels } from './panels.js';
+import { initTrackbar } from './trackbar.js';
+import { initReportModal } from './report.js';
+import { initAboutModal } from './about.js';
+
+const channelSelector = document.getElementById('channel-selector');
+const currentChannelBtn = document.getElementById('current-channel');
+const currentChannelName = document.getElementById('current-channel-name');
+const channelDropdown = document.getElementById('channel-dropdown');
+const tutorialTooltip = document.getElementById('tutorial-tooltip');
+
+const splashScreen = document.getElementById('splash-screen');
+const splashTitle = document.getElementById('splash-title');
+const splashText = document.getElementById('splash-text');
+const pauseMessage = document.getElementById('pause-message');
+
+const liveDot = document.getElementById('live-dot');
+const listenersCount = document.getElementById('listeners-count');
+const listenersLocalCount = document.getElementById('listeners-local-count');
+const listenersLocalName = document.getElementById('listeners-local-name');
+const streamStatusBadge = document.getElementById('stream-status-badge');
+
+const aboutSiteTitle = document.getElementById('about-site-title');
+const aboutFooterStatus = document.getElementById('about-footer-status');
+
+const canvasEl = document.getElementById('canvas');
+const asciiEl = document.getElementById('ascii');
+const asciiLeftEl = document.getElementById('ascii-left');
+const asciiRightEl = document.getElementById('ascii-right');
+const titleCardEl = document.getElementById('title-card');
+const titleCardStationEl = document.getElementById('title-card-station');
+const titleCardArtistEl = document.getElementById('title-card-artist');
+const titleCardTrackEl = document.getElementById('title-card-track');
+const audioSlot = document.getElementById('audio-slot');
+
+let splashDismissed = false;
+let devMenu = null;
+
+const visualizer = createVisualizer({
+  canvasEl,
+  asciiEl,
+  edgeLeftEl: asciiLeftEl,
+  edgeRightEl: asciiRightEl,
+  titleCardEl,
+  titleCardStationEl,
+  titleCardArtistEl,
+  titleCardTrackEl,
+  onRendererStateChange: (info) => {
+    if (devMenu) devMenu.updateRendererStatus(info);
+  },
+});
+
+const audio = createAudioEngine({
+  slotEl: audioSlot,
+  onStatusChange: (status) => {
+    trackbar.renderPlayState(status);
+    renderStreamStatus(status);
+    visualizer.setActive(status === 'playing' || status === 'connecting');
+  },
+  onAudioGraphChange: (graph) => {
+    visualizer.setAudioGraph(graph);
+  },
+});
+
+const panels = initPanels({});
+const reportModal = initReportModal();
+const trackbar = initTrackbar({
+  audio,
+  onOpenReport: () => reportModal.open(),
+  onHeartAdded: (heart) => panels.prependHeartDOM(heart),
+  getUsername: () => panels.getUsernameInput(),
+});
+
+const aboutModal = initAboutModal({
+  onSelectStation: (slug) => selectStation(slug, { userInitiated: true }),
+  onVisualizerToggle: (enabled) => {
+    visualizer.setEnabled(enabled);
+    if (enabled) {
+      // Called synchronously inside user click/change gesture
+      audio.attachWebAudioSync();
+    } else {
+      // Detaches Web Audio & replaces <audio> element for iOS lock-screen playback
+      audio.detachWebAudio();
+    }
+  },
+});
+
+devMenu = initDevMenu({
+  onThemeChanged: () => {
+    visualizer.refreshTheme();
+    renderDropdown();
+    aboutModal.refreshStations();
+  },
+  onNextPreset: () => {
+    visualizer.nextPreset();
+  },
+});
+devMenu.updateRendererStatus(visualizer.getRendererState());
+
+const zen = createZenController({
+  isBlocked: () =>
+    !splashDismissed ||
+    aboutModal.isOpen() ||
+    reportModal.isOpen() ||
+    devMenu.isOpen() ||
+    Boolean(channelSelector && channelSelector.classList.contains('open')),
+});
+
+const initialSettings = getSettings();
+panels.applyPanelVisibility(initialSettings);
+visualizer.applySettings(initialSettings);
+zen.applySettings(initialSettings);
+
+subscribeSettings((next) => {
+  panels.applyPanelVisibility(next);
+  visualizer.applySettings(next);
+  zen.applySettings(next);
+  trackbar.updateProgress();
+});
+
+if (tutorialTooltip && isHintDismissed()) {
+  tutorialTooltip.hidden = true;
+}
+
+function renderSiteBranding() {
+  if (splashTitle) splashTitle.textContent = state.siteName;
+  if (aboutSiteTitle) aboutSiteTitle.textContent = state.siteName;
+  if (aboutFooterStatus) {
+    aboutFooterStatus.textContent = state.mockMode
+      ? `// ${state.siteName} — MOCK_MODE local preview`
+      : `// ${state.siteName} — self-hosted broadcast node`;
+  }
+  updateDocumentTitle();
+}
+
+function updateDocumentTitle() {
+  const st = getCurrentStation();
+  const track = st ? formatTrackShort(st.now_playing) : '';
+  if (track && st) {
+    document.title = `${state.siteName} | ${st.name} — ${track}`;
+  } else if (st) {
+    document.title = `${state.siteName} | ${st.name}`;
+  } else {
+    document.title = state.siteName;
+  }
+}
+
+function renderStreamStatus(status) {
+  if (liveDot) {
+    liveDot.classList.toggle('paused', status === 'paused' || status === 'idle');
+    liveDot.classList.toggle('reconnecting', status === 'reconnecting' || status === 'connecting');
+  }
+  if (streamStatusBadge) {
+    if (status === 'connecting') {
+      streamStatusBadge.textContent = 'BUFFERING';
+      streamStatusBadge.hidden = false;
+    } else if (status === 'reconnecting') {
+      streamStatusBadge.textContent = 'RECONNECTING';
+      streamStatusBadge.hidden = false;
+    } else if (status === 'paused') {
+      streamStatusBadge.textContent = 'PAUSED';
+      streamStatusBadge.hidden = false;
+    } else {
+      streamStatusBadge.hidden = true;
+    }
+  }
+  if (pauseMessage && splashDismissed) {
+    if (status === 'paused') {
+      pauseMessage.textContent = '[ PAUSED — PRESS SPACE OR CLICK PLAY ]';
+      pauseMessage.hidden = false;
+    } else if (status === 'reconnecting') {
+      pauseMessage.textContent = '[ SIGNAL LOST — RECONNECTING... ]';
+      pauseMessage.hidden = false;
+    } else {
+      pauseMessage.hidden = true;
+    }
+  }
+}
+
+function renderListeners() {
+  const st = getCurrentStation();
+  if (listenersCount) listenersCount.textContent = String(state.totalListeners);
+  if (listenersLocalCount) listenersLocalCount.textContent = String(st ? st.listeners || 0 : 0);
+  if (listenersLocalName) listenersLocalName.textContent = st ? st.name : '---';
+}
+
+function renderDropdown() {
+  if (!channelDropdown) return;
+  const frag = document.createDocumentFragment();
+
+  for (const st of state.stations) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'channel-option';
+    btn.setAttribute('role', 'option');
+    const isCurrent = st.slug === state.currentSlug;
+    btn.setAttribute('aria-selected', String(isCurrent));
+    if (isCurrent) btn.classList.add('active');
+
+    // Strictly CSSOM custom properties — zero inline style="..." attributes
+    const theme = getEffectiveStationTheme(st);
+    if (theme) {
+      if (theme.menuBg) btn.style.setProperty('--opt-bg', theme.menuBg);
+      if (theme.menuText) btn.style.setProperty('--opt-text', theme.menuText);
+    }
+
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = st.name;
+
+    const metaSpan = document.createElement('span');
+    metaSpan.className = 'channel-option-meta';
+    metaSpan.textContent = `${st.listeners || 0}`;
+
+    btn.append(nameSpan, metaSpan);
+    btn.addEventListener('click', () => {
+      toggleDropdown(false);
+      selectStation(st.slug, { userInitiated: true });
+    });
+
+    frag.appendChild(btn);
+  }
+
+  channelDropdown.replaceChildren(frag);
+}
+
+function toggleDropdown(force) {
+  if (!channelSelector || !currentChannelBtn) return;
+  const open = typeof force === 'boolean' ? force : !channelSelector.classList.contains('open');
+  channelSelector.classList.toggle('open', open);
+  currentChannelBtn.setAttribute('aria-expanded', String(open));
+}
+
+if (currentChannelBtn) {
+  currentChannelBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    toggleDropdown();
+  });
+}
+
+document.addEventListener('click', (ev) => {
+  if (channelSelector && !channelSelector.contains(ev.target)) {
+    toggleDropdown(false);
+  }
+});
+
+window.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') {
+    toggleDropdown(false);
+  }
+});
+
+function renderCurrentStationUI({ announce = false } = {}) {
+  const st = getCurrentStation();
+  if (!st) return;
+
+  applyStationTheme(st);
+  visualizer.refreshTheme();
+  devMenu.refreshStation();
+
+  if (currentChannelName) currentChannelName.textContent = st.name;
+  renderDropdown();
+  renderListeners();
+  panels.renderHistory();
+  panels.renderCover();
+  trackbar.renderTrack();
+  updateDocumentTitle();
+  audio.updateMediaSessionMetadata(st, st.now_playing, state.siteName);
+  aboutModal.refreshStations();
+
+  if (announce && splashDismissed) {
+    visualizer.announceTrack(st, st.now_playing);
+  }
+}
+
+function selectStation(slug, { userInitiated = false } = {}) {
+  if (!state.stationsBySlug.has(slug)) return;
+  const changed = state.currentSlug !== slug;
+  state.currentSlug = slug;
+  saveStationSlug(slug);
+
+  if (userInitiated && tutorialTooltip && !tutorialTooltip.hidden) {
+    tutorialTooltip.hidden = true;
+    dismissHint();
+  }
+
+  renderCurrentStationUI({ announce: changed });
+
+  const st = getCurrentStation();
+  if (st && splashDismissed) {
+    const withWebAudio = getSettings().visualizer;
+    if (changed || !audio.isPlaying()) {
+      audio.play(st.mount, { withWebAudio });
+    }
+    if (changed) {
+      visualizer.nextPreset();
+    }
+  }
+}
+
+function unlockFromSplash() {
+  if (splashDismissed || !state.loaded) return;
+  splashDismissed = true;
+
+  const st = getCurrentStation();
+  if (st) {
+    const withWebAudio = getSettings().visualizer;
+    // Synchronous call inside click/tap handler unlocks audio + lazy Web Audio on iOS Safari
+    audio.play(st.mount, { withWebAudio });
+    visualizer.announceTrack(st, st.now_playing);
+  }
+
+  zen.wake();
+
+  if (splashScreen) {
+    splashScreen.classList.add('dismissed');
+    window.setTimeout(() => {
+      splashScreen.hidden = true;
+    }, 300);
+  }
+}
+
+if (splashScreen) {
+  splashScreen.addEventListener('click', unlockFromSplash);
+  splashScreen.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault();
+      unlockFromSplash();
+    }
+  });
+}
+
+async function syncFullState({ isInitial = false } = {}) {
+  try {
+    const data = await fetchState();
+    hydrateState(data);
+    renderSiteBranding();
+    renderCurrentStationUI({ announce: !isInitial });
+    panels.renderChat();
+    panels.renderHearts();
+
+    if (isInitial && splashScreen && splashText) {
+      splashScreen.classList.add('ready');
+      splashText.textContent = '[ CLICK / TAP ANYWHERE TO TUNE IN ]';
+    }
+  } catch (_) {
+    if (isInitial && splashText) {
+      splashText.textContent = 'signal unavailable — retrying...';
+      window.setTimeout(() => syncFullState({ isInitial: true }), 2500);
+    }
+  }
+}
+
+async function bootstrap() {
+  await syncFullState({ isInitial: true });
+
+  createSSEClient({
+    onResync: () => {
+      syncFullState({ isInitial: false });
+    },
+    onListeners: (snap) => {
+      applyListenersUpdate(snap);
+      renderListeners();
+      renderDropdown();
+      aboutModal.refreshStations();
+    },
+    onTrack: (evt) => {
+      const updated = applyTrackUpdate(evt);
+      if (updated && updated.slug === state.currentSlug) {
+        panels.renderHistory();
+        panels.renderCover();
+        trackbar.renderTrack();
+        updateDocumentTitle();
+        audio.updateMediaSessionMetadata(updated, updated.now_playing, state.siteName);
+        visualizer.announceTrack(updated, updated.now_playing);
+      }
+      aboutModal.refreshStations();
+    },
+    onChat: (msg) => {
+      if (appendChatMessage(msg)) {
+        panels.appendChatDOM(msg);
+      }
+    },
+    onChatDelete: (id) => {
+      if (removeChatMessage(id)) {
+        panels.removeChatDOM(id);
+      }
+    },
+    onChatClear: () => {
+      clearChatMessages();
+      panels.renderChat();
+    },
+    onHeart: (heart) => {
+      if (prependHeartItem(heart)) {
+        panels.prependHeartDOM(heart);
+      }
+    },
+  });
+}
+
+bootstrap();

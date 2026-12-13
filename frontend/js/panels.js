@@ -1,0 +1,406 @@
+/* panels.js — collapsible RECENTLY_PLAYED, CHAT (+ kaomoji picker), <3_TRACKS, and Album Cover */
+
+import {
+  state,
+  getCurrentStation,
+  formatTimeHHMM,
+  formatTrackShort,
+  postChat,
+  appendChatMessage,
+} from './state.js';
+
+const USERNAME_KEY = 'radio_username_v1';
+
+export function getSavedUsername() {
+  try {
+    return window.localStorage.getItem(USERNAME_KEY) || '';
+  } catch (_) {
+    return '';
+  }
+}
+
+export function saveUsername(name) {
+  try {
+    window.localStorage.setItem(USERNAME_KEY, name);
+  } catch (_) {
+    // Ignore
+  }
+}
+
+export function initPanels({ onFeedback }) {
+  const historyContainer = document.getElementById('history-container');
+  const historyList = document.getElementById('history-list');
+
+  const chatContainer = document.getElementById('chat-container');
+  const chatMessages = document.getElementById('chat-messages');
+  const chatFeedback = document.getElementById('chat-feedback');
+  const chatForm = document.getElementById('chat-inputs');
+  const chatUsername = document.getElementById('chat-username');
+  const chatInput = document.getElementById('chat-input');
+  const chatKaomojiBtn = document.getElementById('chat-kaomoji');
+  const kaomojiPicker = document.getElementById('kaomoji-picker');
+  const kaomojiGrid = document.getElementById('kaomoji-grid');
+
+  const heartsContainer = document.getElementById('hearts-container');
+  const heartsMessages = document.getElementById('hearts-messages');
+
+  const coverContainer = document.getElementById('cover-container');
+  const coverArt = document.getElementById('cover-art');
+  const coverPlaceholder = document.getElementById('cover-placeholder');
+  const coverPlaceholderSlug = document.getElementById('cover-placeholder-slug');
+
+  let chatFeedbackTimer = null;
+  let kaomojisLoaded = false;
+
+  // Apply mobile auto-collapse into real .collapsed classes and drop pre-paint boot class
+  const panels = document.querySelectorAll('#panels-wrapper .panel');
+  const startCollapsed = window.innerWidth <= 768;
+  panels.forEach((panel) => {
+    const collapseBtn = panel.querySelector('.collapse-btn');
+    const expandBtn = panel.querySelector('.expand-btn');
+
+    if (startCollapsed) {
+      panel.classList.add('collapsed');
+      if (collapseBtn) {
+        collapseBtn.textContent = '+';
+        collapseBtn.setAttribute('aria-expanded', 'false');
+      }
+    }
+
+    if (collapseBtn) {
+      collapseBtn.addEventListener('click', () => {
+        const collapsed = panel.classList.toggle('collapsed');
+        collapseBtn.textContent = collapsed ? '+' : '-';
+        collapseBtn.setAttribute('aria-expanded', String(!collapsed));
+      });
+    }
+
+    if (expandBtn) {
+      expandBtn.addEventListener('click', () => {
+        if (panel.classList.contains('collapsed')) {
+          panel.classList.remove('collapsed');
+          if (collapseBtn) {
+            collapseBtn.textContent = '-';
+            collapseBtn.setAttribute('aria-expanded', 'true');
+          }
+        }
+        panel.classList.toggle('expanded');
+      });
+    }
+  });
+  document.documentElement.classList.remove('mobile-init');
+
+  // Restore saved username
+  const savedUser = getSavedUsername();
+  if (savedUser && chatUsername) {
+    chatUsername.value = savedUser;
+  }
+  if (chatUsername) {
+    chatUsername.addEventListener('input', () => {
+      saveUsername(chatUsername.value.trim());
+    });
+  }
+
+  function showChatFeedback(text) {
+    if (!chatFeedback) return;
+    chatFeedback.textContent = text;
+    chatFeedback.hidden = false;
+    if (chatFeedbackTimer !== null) window.clearTimeout(chatFeedbackTimer);
+    chatFeedbackTimer = window.setTimeout(() => {
+      chatFeedback.hidden = true;
+      chatFeedbackTimer = null;
+    }, 4000);
+    if (onFeedback) onFeedback(text);
+  }
+
+  // Kaomoji picker
+  async function loadKaomojis() {
+    if (kaomojisLoaded || !kaomojiGrid) return;
+    kaomojisLoaded = true;
+    try {
+      const res = await fetch('data/kaomojis.txt', { cache: 'default' });
+      if (!res.ok) return;
+      const raw = await res.text();
+      const lines = raw
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+
+      const frag = document.createDocumentFragment();
+      for (const emo of lines) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'kaomoji-btn notranslate';
+        btn.setAttribute('translate', 'no');
+        btn.textContent = emo;
+        btn.addEventListener('click', () => {
+          insertAtCursor(chatInput, emo);
+          toggleKaomojiPicker(false);
+          chatInput.focus();
+        });
+        frag.appendChild(btn);
+      }
+      kaomojiGrid.replaceChildren(frag);
+    } catch (_) {
+      kaomojisLoaded = false;
+    }
+  }
+
+  function insertAtCursor(input, text) {
+    if (!input) return;
+    const start = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
+    const end = typeof input.selectionEnd === 'number' ? input.selectionEnd : input.value.length;
+    const before = input.value.slice(0, start);
+    const after = input.value.slice(end);
+    const spacer = before && !before.endsWith(' ') ? ' ' : '';
+    const next = (before + spacer + text + ' ' + after).slice(0, 280);
+    input.value = next;
+    const pos = Math.min(next.length, before.length + spacer.length + text.length + 1);
+    input.setSelectionRange(pos, pos);
+  }
+
+  function toggleKaomojiPicker(force) {
+    if (!kaomojiPicker || !chatKaomojiBtn) return;
+    const open = typeof force === 'boolean' ? force : kaomojiPicker.hidden;
+    kaomojiPicker.hidden = !open;
+    chatKaomojiBtn.setAttribute('aria-expanded', String(open));
+    if (open) {
+      loadKaomojis();
+    }
+  }
+
+  if (chatKaomojiBtn) {
+    chatKaomojiBtn.addEventListener('click', () => toggleKaomojiPicker());
+  }
+
+  // Chat submit
+  if (chatForm) {
+    chatForm.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const username = (chatUsername.value || '').trim() || 'anon';
+      const message = (chatInput.value || '').trim();
+      if (!message) return;
+
+      saveUsername(username);
+      if (!chatUsername.value.trim()) {
+        chatUsername.value = username;
+      }
+
+      chatInput.disabled = true;
+      try {
+        const created = await postChat({
+          username,
+          message,
+          station: state.currentSlug || '',
+        });
+        chatInput.value = '';
+        toggleKaomojiPicker(false);
+        if (appendChatMessage(created)) {
+          appendChatDOM(created, true);
+        }
+      } catch (err) {
+        showChatFeedback(err.message || 'Could not send message');
+      } finally {
+        chatInput.disabled = false;
+        chatInput.focus();
+      }
+    });
+  }
+
+  function buildChatRow(msg) {
+    const row = document.createElement('div');
+    row.className = 'chat-entry';
+    row.dataset.chatId = String(msg.id);
+
+    const timeSpan = document.createElement('span');
+    timeSpan.className = 'entry-time';
+    timeSpan.textContent = `[${formatTimeHHMM(msg.created_at)}]`;
+
+    const userSpan = document.createElement('span');
+    userSpan.className = 'entry-user';
+    userSpan.textContent = `[${msg.username || 'anon'}]`;
+
+    const msgSpan = document.createElement('span');
+    msgSpan.className = 'entry-text';
+    msgSpan.textContent = msg.message || '';
+
+    row.append(timeSpan, userSpan, msgSpan);
+    return row;
+  }
+
+  function renderChat() {
+    if (!chatMessages) return;
+    const frag = document.createDocumentFragment();
+    if (state.chat.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'muted-entry';
+      empty.textContent = 'No messages yet.';
+      frag.appendChild(empty);
+    } else {
+      for (const msg of state.chat) {
+        frag.appendChild(buildChatRow(msg));
+      }
+    }
+    chatMessages.replaceChildren(frag);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+  }
+
+  function appendChatDOM(msg, forceScroll = false) {
+    if (!chatMessages) return;
+    const muted = chatMessages.querySelector('.muted-entry');
+    if (muted) muted.remove();
+
+    const nearBottom = chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight < 48;
+    chatMessages.appendChild(buildChatRow(msg));
+    while (chatMessages.children.length > 200) {
+      chatMessages.firstElementChild.remove();
+    }
+    if (forceScroll || nearBottom) {
+      chatMessages.scrollTop = chatMessages.scrollHeight;
+    }
+  }
+
+  function removeChatDOM(id) {
+    if (!chatMessages) return;
+    const el = chatMessages.querySelector(`[data-chat-id="${CSS.escape(String(id))}"]`);
+    if (el) el.remove();
+    if (chatMessages.children.length === 0) {
+      renderChat();
+    }
+  }
+
+  function buildHeartRow(item) {
+    const row = document.createElement('div');
+    row.className = 'heart-entry';
+    row.dataset.heartId = String(item.id);
+
+    const timeSpan = document.createElement('span');
+    timeSpan.className = 'entry-time';
+    timeSpan.textContent = `[${formatTimeHHMM(item.created_at)}]`;
+
+    const userSpan = document.createElement('span');
+    userSpan.className = 'entry-user';
+    userSpan.textContent = item.username || 'anon';
+
+    const trackText = document.createElement('span');
+    const title = item.title || 'Untitled';
+    const artist = item.artist ? ` by ${item.artist}` : '';
+    trackText.textContent = `<3 ${title}${artist} `;
+
+    const st = state.stationsBySlug.get(item.station);
+    const stationSpan = document.createElement('span');
+    stationSpan.className = 'heart-station';
+    stationSpan.textContent = `@ ${st ? st.name : item.station || '?'}`;
+
+    row.append(timeSpan, userSpan, trackText, stationSpan);
+    return row;
+  }
+
+  function renderHearts() {
+    if (!heartsMessages) return;
+    const frag = document.createDocumentFragment();
+    if (state.hearts.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'muted-entry';
+      empty.textContent = 'No <3 tracks yet.';
+      frag.appendChild(empty);
+    } else {
+      for (const item of state.hearts) {
+        frag.appendChild(buildHeartRow(item));
+      }
+    }
+    heartsMessages.replaceChildren(frag);
+  }
+
+  function prependHeartDOM(item) {
+    if (!heartsMessages) return;
+    const muted = heartsMessages.querySelector('.muted-entry');
+    if (muted) muted.remove();
+    heartsMessages.prepend(buildHeartRow(item));
+    while (heartsMessages.children.length > 100) {
+      heartsMessages.lastElementChild.remove();
+    }
+  }
+
+  function renderHistory() {
+    if (!historyList) return;
+    const st = getCurrentStation();
+    const rawItems = st ? state.history.get(st.slug) || [] : [];
+    const np = st ? st.now_playing : null;
+
+    // Skip index 0 when it duplicates the currently playing track
+    let items = rawItems;
+    if (
+      np &&
+      rawItems.length > 0 &&
+      rawItems[0].artist === np.artist &&
+      rawItems[0].title === np.title
+    ) {
+      items = rawItems.slice(1);
+    }
+
+    const frag = document.createDocumentFragment();
+    if (items.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'muted-entry';
+      li.textContent = 'No recent tracks yet.';
+      frag.appendChild(li);
+    } else {
+      for (const h of items.slice(0, 25)) {
+        const li = document.createElement('li');
+        li.textContent = formatTrackShort(h) || 'Untitled';
+        frag.appendChild(li);
+      }
+    }
+    historyList.replaceChildren(frag);
+  }
+
+  if (coverArt) {
+    coverArt.addEventListener('error', () => {
+      coverArt.hidden = true;
+      if (coverPlaceholder) coverPlaceholder.hidden = false;
+    });
+  }
+
+  function renderCover() {
+    const st = getCurrentStation();
+    const np = st ? st.now_playing : null;
+    if (coverPlaceholderSlug) {
+      coverPlaceholderSlug.textContent = st ? st.name : '---';
+    }
+
+    if (np && np.cover && coverArt) {
+      if (coverArt.getAttribute('src') !== np.cover) {
+        coverArt.src = np.cover;
+      }
+      coverArt.alt = formatTrackShort(np) || 'Album cover';
+      coverArt.hidden = false;
+      if (coverPlaceholder) coverPlaceholder.hidden = true;
+    } else {
+      if (coverArt) {
+        coverArt.hidden = true;
+        coverArt.removeAttribute('src');
+      }
+      if (coverPlaceholder) coverPlaceholder.hidden = false;
+    }
+  }
+
+  function applyPanelVisibility(settings) {
+    if (historyContainer) historyContainer.hidden = !settings.panelHistory;
+    if (chatContainer) chatContainer.hidden = !settings.panelChat;
+    if (heartsContainer) heartsContainer.hidden = !settings.panelHearts;
+    if (coverContainer) coverContainer.hidden = !settings.panelCover;
+  }
+
+  return {
+    renderHistory,
+    renderChat,
+    appendChatDOM,
+    removeChatDOM,
+    renderHearts,
+    prependHeartDOM,
+    renderCover,
+    applyPanelVisibility,
+    getUsernameInput: () => (chatUsername ? chatUsername.value.trim() : '') || getSavedUsername() || 'anon',
+  };
+}

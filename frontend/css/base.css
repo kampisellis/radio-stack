@@ -1,0 +1,197 @@
+/* base.css — theme tokens, reset, typography, scrollbars */
+
+:root {
+  --theme-color: #ff2a2a;
+  --bg-color: #000000;
+  --menu-bg: #1a0000;
+  --menu-text: #ff2a2a;
+  --panel-bg: rgba(0, 0, 0, 0.78);
+  --panel-bg-strong: rgba(0, 0, 0, 0.92);
+  --trackbar-h: 44px;
+  --edge-gap: 16px;
+  --font-mono: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', 'Fira Code', Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  border-radius: 0;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-color);
+  color: var(--theme-color);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--theme-color);
+  border-radius: 0;
+  outline: none;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 1px solid var(--theme-color);
+  outline-offset: 2px;
+}
+
+a {
+  color: var(--theme-color);
+}
+
+/* Custom retro scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--theme-color) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--theme-color);
+}
+
+/* Background visualizer canvas (Butterchurn WebGL2 / 2D fallback) */
+#canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  display: block;
+  pointer-events: none;
+  background: var(--bg-color);
+}
+
+/* ASCII post-processing layer over #canvas */
+#ascii {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  display: block;
+  pointer-events: none;
+}
+
+/* Subtle framed background ASCII track title card */
+#title-card {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  max-width: min(560px, calc(100vw - 48px));
+  padding: 14px 22px;
+  border: 1px solid var(--theme-color);
+  background: rgba(0, 0, 0, 0.72);
+  color: var(--theme-color);
+  text-align: center;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  transition: opacity 0.65s ease;
+}
+
+#title-card.visible {
+  opacity: 0.88;
+}
+
+.title-card-station {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  opacity: 0.7;
+  margin-bottom: 6px;
+}
+
+.title-card-artist {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  word-break: break-word;
+}
+
+.title-card-track {
+  font-size: 13px;
+  letter-spacing: 0.05em;
+  opacity: 0.85;
+  margin-top: 4px;
+  word-break: break-word;
+}
+
+/* Vertical ASCII edge overlays (shown when ascii_contours is ON) */
+.ascii-edge {
+  position: fixed;
+  top: 0;
+  bottom: var(--trackbar-h);
+  z-index: 3;
+  margin: 0;
+  padding: 6px 4px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--theme-color);
+  opacity: 0.55;
+  white-space: pre;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+#ascii-left {
+  left: 0;
+}
+
+#ascii-right {
+  right: 0;
+  text-align: right;
+}
+
+.noscript-banner {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 999;
+  padding: 20px 24px;
+  background: #000000;
+  border: 1px solid var(--theme-color);
+  text-align: center;
+}

@@ -1,0 +1,375 @@
+/* audio.js — HTML5 audio playback, lazy Web Audio + iOS detach, watchdog & Media Session */
+
+import { isIOSSafari } from './settings.js';
+
+export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, onAudioGraphChange }) {
+  let audioEl = slotEl.querySelector('#radio');
+  let currentMount = '';
+  let currentVolume = 0.8;
+  let shouldPlay = false;
+  let status = 'idle'; // idle | connecting | playing | paused | reconnecting
+  let reconnectTimer = null;
+  let stallTimer = null;
+  let reconnectAttempt = 0;
+
+  // Lazy Web Audio graph
+  let audioCtx = null;
+  let sourceNode = null;
+  let analyserNode = null;
+  let webAudioBound = false;
+
+  const ios = isIOSSafari();
+
+  function setStatus(next) {
+    if (status === next) return;
+    status = next;
+    updatePlaybackState();
+    if (onStatusChange) onStatusChange(next);
+  }
+
+  function clearTimers() {
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (stallTimer !== null) {
+      window.clearTimeout(stallTimer);
+      stallTimer = null;
+    }
+  }
+
+  function cacheBustedURL(mount) {
+    const sep = mount.includes('?') ? '&' : '?';
+    return `${mount}${sep}t=${Date.now()}`;
+  }
+
+  function scheduleReconnect() {
+    if (!shouldPlay || !currentMount) return;
+    if (reconnectTimer !== null) return;
+    setStatus('reconnecting');
+    const delay = Math.min(15000, 1000 * Math.pow(2, reconnectAttempt));
+    reconnectAttempt = Math.min(reconnectAttempt + 1, 5);
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null;
+      if (!shouldPlay || !currentMount) return;
+      startStream(currentMount);
+    }, delay);
+  }
+
+  function armStallWatchdog() {
+    if (stallTimer !== null) window.clearTimeout(stallTimer);
+    if (!shouldPlay) return;
+    stallTimer = window.setTimeout(() => {
+      stallTimer = null;
+      if (shouldPlay && audioEl && (audioEl.paused || audioEl.readyState < 3)) {
+        scheduleReconnect();
+      }
+    }, 10000);
+  }
+
+  function clearStallWatchdog() {
+    if (stallTimer !== null) {
+      window.clearTimeout(stallTimer);
+      stallTimer = null;
+    }
+  }
+
+  function bindAudioEvents(el) {
+    el.addEventListener('playing', () => {
+      if (el !== audioEl) return;
+      reconnectAttempt = 0;
+      clearTimers();
+      setStatus('playing');
+    });
+
+    el.addEventListener('timeupdate', () => {
+      if (el !== audioEl) return;
+      if (status === 'playing') clearStallWatchdog();
+    });
+
+    el.addEventListener('waiting', () => {
+      if (el !== audioEl || !shouldPlay) return;
+      if (status !== 'reconnecting') setStatus('connecting');
+      armStallWatchdog();
+    });
+
+    el.addEventListener('stalled', () => {
+      if (el !== audioEl || !shouldPlay) return;
+      armStallWatchdog();
+    });
+
+    el.addEventListener('ended', () => {
+      if (el !== audioEl || !shouldPlay) return;
+      scheduleReconnect();
+    });
+
+    el.addEventListener('error', () => {
+      if (el !== audioEl || !shouldPlay) return;
+      scheduleReconnect();
+    });
+
+    el.addEventListener('pause', () => {
+      if (el !== audioEl) return;
+      // Handle external pause (OS lock screen / Bluetooth headset)
+      if (!shouldPlay) {
+        setStatus('paused');
+      } else if (status === 'playing') {
+        shouldPlay = false;
+        clearTimers();
+        setStatus('paused');
+      }
+    });
+  }
+
+  if (audioEl) {
+    bindAudioEvents(audioEl);
+  }
+
+  function startStream(mount) {
+    if (!audioEl || !mount) return;
+    clearTimers();
+    currentMount = mount;
+    setStatus('connecting');
+    audioEl.src = cacheBustedURL(mount);
+    audioEl.load();
+    if (!ios) {
+      audioEl.volume = currentVolume;
+    }
+    armStallWatchdog();
+    const p = audioEl.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {
+        if (shouldPlay) {
+          scheduleReconnect();
+        }
+      });
+    }
+  }
+
+  /**
+   * Synchronously creates & resumes AudioContext inside a user gesture.
+   * Only called when visualizer is enabled.
+   */
+  function attachWebAudioSync() {
+    if (webAudioBound || !audioEl) {
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      return analyserNode;
+    }
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+
+    try {
+      audioCtx = new Ctx();
+      analyserNode = audioCtx.createAnalyser();
+      analyserNode.fftSize = 256;
+      analyserNode.smoothingTimeConstant = 0.8;
+      sourceNode = audioCtx.createMediaElementSource(audioEl);
+      sourceNode.connect(analyserNode);
+      analyserNode.connect(audioCtx.destination);
+      webAudioBound = true;
+
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      if (onAnalyserChange) onAnalyserChange(analyserNode);
+      if (onAudioGraphChange) onAudioGraphChange({ context: audioCtx, analyser: analyserNode, source: sourceNode });
+      return analyserNode;
+    } catch (_) {
+      webAudioBound = false;
+      analyserNode = null;
+      if (onAnalyserChange) onAnalyserChange(null);
+      if (onAudioGraphChange) onAudioGraphChange({ context: null, analyser: null, source: null });
+      return null;
+    }
+  }
+
+  /**
+   * Detaches Web Audio completely by closing AudioContext and replacing the
+   * <audio> element with a fresh unbound element so iOS Safari can resume
+   * native lock-screen / background playback cleanly.
+   */
+  function detachWebAudio() {
+    if (!webAudioBound && !audioCtx) return;
+
+    const wasPlaying = shouldPlay;
+    const mount = currentMount;
+
+    if (sourceNode) {
+      try {
+        sourceNode.disconnect();
+      } catch (_) {
+        // Ignore
+      }
+      sourceNode = null;
+    }
+    if (analyserNode) {
+      try {
+        analyserNode.disconnect();
+      } catch (_) {
+        // Ignore
+      }
+      analyserNode = null;
+    }
+    if (audioCtx) {
+      try {
+        audioCtx.close().catch(() => {});
+      } catch (_) {
+        // Ignore
+      }
+      audioCtx = null;
+    }
+    webAudioBound = false;
+    if (onAnalyserChange) onAnalyserChange(null);
+    if (onAudioGraphChange) onAudioGraphChange({ context: null, analyser: null, source: null });
+
+    // Replace the <audio> element to break its permanent Web Audio binding.
+    if (audioEl) {
+      try {
+        audioEl.pause();
+        audioEl.removeAttribute('src');
+        audioEl.load();
+      } catch (_) {
+        // Ignore
+      }
+      const fresh = document.createElement('audio');
+      fresh.id = 'radio';
+      fresh.crossOrigin = 'anonymous';
+      fresh.setAttribute('playsinline', '');
+      fresh.preload = 'none';
+      if (!ios) {
+        fresh.volume = currentVolume;
+      }
+      audioEl.replaceWith(fresh);
+      audioEl = fresh;
+      bindAudioEvents(audioEl);
+    }
+
+    if (wasPlaying && mount) {
+      shouldPlay = true;
+      startStream(mount);
+    }
+  }
+
+  function updatePlaybackState() {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.playbackState = status === 'playing' || status === 'connecting' ? 'playing' : 'paused';
+    } catch (_) {
+      // Ignore
+    }
+  }
+
+  function initMediaSession() {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.setActionHandler('play', () => {
+        if (currentMount) {
+          shouldPlay = true;
+          startStream(currentMount);
+        }
+      });
+      navigator.mediaSession.setActionHandler('pause', () => {
+        pause();
+      });
+      navigator.mediaSession.setActionHandler('stop', () => {
+        pause();
+      });
+    } catch (_) {
+      // Ignore unsupported actions
+    }
+  }
+
+  initMediaSession();
+
+  function play(mount, { withWebAudio = false } = {}) {
+    if (mount) currentMount = mount;
+    if (!currentMount) return;
+    shouldPlay = true;
+    reconnectAttempt = 0;
+
+    if (withWebAudio) {
+      attachWebAudioSync();
+    }
+    startStream(currentMount);
+  }
+
+  function pause() {
+    shouldPlay = false;
+    clearTimers();
+    if (audioEl) {
+      audioEl.pause();
+      // Drop live buffer so resuming catches up to live edge.
+      audioEl.removeAttribute('src');
+      audioEl.load();
+    }
+    setStatus('paused');
+  }
+
+  function togglePlay({ withWebAudio = false } = {}) {
+    if (shouldPlay && (status === 'playing' || status === 'connecting' || status === 'reconnecting')) {
+      pause();
+      return false;
+    }
+    play(currentMount, { withWebAudio });
+    return true;
+  }
+
+  function switchStation(mount, { autoPlay = true, withWebAudio = false } = {}) {
+    currentMount = mount;
+    if (autoPlay && shouldPlay) {
+      play(mount, { withWebAudio });
+    }
+  }
+
+  function setVolume(vol) {
+    currentVolume = Math.max(0, Math.min(1, Number(vol) || 0));
+    if (!ios && audioEl) {
+      audioEl.volume = currentVolume;
+    }
+  }
+
+  function updateMediaSessionMetadata(station, nowPlaying, siteName) {
+    if (!('mediaSession' in navigator) || typeof window.MediaMetadata !== 'function') return;
+    const title = (nowPlaying && nowPlaying.title) || (station ? station.name : siteName);
+    const artist = (nowPlaying && nowPlaying.artist) || siteName;
+    const album = (nowPlaying && nowPlaying.album) || (station ? `${siteName} — ${station.name}` : siteName);
+    const artwork = [];
+
+    if (nowPlaying && nowPlaying.cover) {
+      try {
+        const absUrl = new URL(nowPlaying.cover, window.location.origin).href;
+        artwork.push({ src: absUrl, sizes: '300x300', type: 'image/webp' });
+      } catch (_) {
+        // Ignore invalid URL
+      }
+    }
+
+    try {
+      navigator.mediaSession.metadata = new window.MediaMetadata({
+        title,
+        artist,
+        album,
+        artwork,
+      });
+    } catch (_) {
+      // Ignore
+    }
+  }
+
+  return {
+    play,
+    pause,
+    togglePlay,
+    switchStation,
+    setVolume,
+    attachWebAudioSync,
+    detachWebAudio,
+    updateMediaSessionMetadata,
+    getStatus: () => status,
+    isPlaying: () => shouldPlay,
+    getAnalyser: () => analyserNode,
+    getAudioContext: () => audioCtx,
+  };
+}

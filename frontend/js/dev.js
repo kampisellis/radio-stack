@@ -1,0 +1,280 @@
+/* dev.js — hidden Dev Menu (key 'E'): live palette editor, ASCII controls, theme JSON export */
+
+import { getSettings, updateSettings, subscribeSettings } from './settings.js';
+import {
+  getCurrentStation,
+  getEffectiveStationTheme,
+  setStationThemeOverride,
+  clearStationThemeOverride,
+  applyStationTheme,
+} from './state.js';
+
+const HEX6_RE = /^#[0-9a-fA-F]{6}$/;
+const HEX_ANY_RE = /^#[0-9a-fA-F]{3,6}$/;
+
+function expandHex(hex) {
+  if (!hex || typeof hex !== 'string') return '#000000';
+  const trimmed = hex.trim();
+  if (HEX6_RE.test(trimmed)) return trimmed.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    const r = trimmed[1];
+    const g = trimmed[2];
+    const b = trimmed[3];
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return '#000000';
+}
+
+function isEditableFocused() {
+  const el = document.activeElement;
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
+}
+
+export function initDevMenu({ onThemeChanged, onNextPreset }) {
+  const menu = document.getElementById('dev-menu');
+  const titleEl = document.getElementById('dev-menu-title');
+  const closeBtn = document.getElementById('dev-close');
+
+  // Color controls (picker + hex input pairs)
+  const fields = [
+    { key: 'accent', picker: document.getElementById('dev-accent-picker'), text: document.getElementById('dev-accent-hex') },
+    { key: 'bg', picker: document.getElementById('dev-bg-picker'), text: document.getElementById('dev-bg-hex') },
+    { key: 'menuBg', picker: document.getElementById('dev-menu-bg-picker'), text: document.getElementById('dev-menu-bg-hex') },
+    { key: 'menuText', picker: document.getElementById('dev-menu-text-picker'), text: document.getElementById('dev-menu-text-hex') },
+  ];
+
+  // Visual / ASCII controls
+  const asciiFilterCb = document.getElementById('dev-ascii-filter');
+  const asciiResInput = document.getElementById('dev-ascii-res');
+  const asciiResVal = document.getElementById('dev-ascii-res-val');
+  const asciiContoursCb = document.getElementById('dev-ascii-contours');
+  const asciiCharsetInput = document.getElementById('dev-ascii-charset');
+  const edgeTextInput = document.getElementById('dev-edge-text');
+
+  // Status & actions
+  const rendererStatusEl = document.getElementById('dev-renderer-status');
+  const nextPresetBtn = document.getElementById('dev-next-preset');
+  const resetPaletteBtn = document.getElementById('dev-reset-palette');
+  const copyJsonBtn = document.getElementById('dev-copy-json');
+  const jsonPreviewEl = document.getElementById('dev-theme-json');
+
+  function currentThemeObject() {
+    const st = getCurrentStation();
+    const eff = getEffectiveStationTheme(st);
+    return {
+      accent: expandHex(eff.accent || '#ff2a2a'),
+      bg: expandHex(eff.bg || '#000000'),
+      menuBg: expandHex(eff.menuBg || '#1a0000'),
+      menuText: expandHex(eff.menuText || '#ff2a2a'),
+    };
+  }
+
+  function renderThemeJSON() {
+    if (!jsonPreviewEl) return;
+    const st = getCurrentStation();
+    const payload = {
+      slug: st ? st.slug : 'station',
+      theme: currentThemeObject(),
+    };
+    jsonPreviewEl.textContent = JSON.stringify(payload, null, 2);
+  }
+
+  function syncPaletteInputs() {
+    const st = getCurrentStation();
+    if (titleEl) {
+      titleEl.textContent = st ? `DEV_MENU // ${st.name}` : 'DEV_MENU';
+    }
+    const theme = currentThemeObject();
+    for (const f of fields) {
+      const val = theme[f.key];
+      if (f.picker) f.picker.value = val;
+      if (f.text) f.text.value = val;
+    }
+    renderThemeJSON();
+  }
+
+  function syncVisualInputs(s) {
+    if (asciiFilterCb) asciiFilterCb.checked = Boolean(s.asciiFilter);
+    if (asciiResInput) asciiResInput.value = String(s.asciiResolution);
+    if (asciiResVal) asciiResVal.textContent = `${s.asciiResolution}px`;
+    if (asciiContoursCb) asciiContoursCb.checked = Boolean(s.asciiContours);
+    if (asciiCharsetInput && document.activeElement !== asciiCharsetInput) {
+      asciiCharsetInput.value = s.customCharset;
+    }
+    if (edgeTextInput && document.activeElement !== edgeTextInput) {
+      edgeTextInput.value = s.asciiEdgeText;
+    }
+  }
+
+  function applyColorChange(key, rawHex) {
+    if (!HEX_ANY_RE.test(rawHex)) return;
+    const hex = expandHex(rawHex);
+    const st = getCurrentStation();
+    if (st) {
+      setStationThemeOverride(st.slug, { [key]: hex });
+      applyStationTheme(st);
+    }
+    if (onThemeChanged) onThemeChanged();
+    renderThemeJSON();
+  }
+
+  for (const f of fields) {
+    if (f.picker) {
+      f.picker.addEventListener('input', () => {
+        const val = expandHex(f.picker.value);
+        if (f.text) f.text.value = val;
+        applyColorChange(f.key, val);
+      });
+    }
+    if (f.text) {
+      f.text.addEventListener('input', () => {
+        const val = f.text.value.trim();
+        if (HEX_ANY_RE.test(val)) {
+          const norm = expandHex(val);
+          if (f.picker) f.picker.value = norm;
+          applyColorChange(f.key, norm);
+        }
+      });
+    }
+  }
+
+  if (asciiFilterCb) {
+    asciiFilterCb.addEventListener('change', () => {
+      updateSettings({ asciiFilter: asciiFilterCb.checked });
+    });
+  }
+
+  if (asciiResInput) {
+    asciiResInput.addEventListener('input', () => {
+      const val = Math.max(2, Math.min(32, Math.round(Number(asciiResInput.value) || 10)));
+      if (asciiResVal) asciiResVal.textContent = `${val}px`;
+      updateSettings({ asciiResolution: val });
+    });
+  }
+
+  if (asciiContoursCb) {
+    asciiContoursCb.addEventListener('change', () => {
+      updateSettings({ asciiContours: asciiContoursCb.checked });
+    });
+  }
+
+  if (asciiCharsetInput) {
+    asciiCharsetInput.addEventListener('input', () => {
+      const val = asciiCharsetInput.value.slice(0, 20);
+      if (val.length > 0) {
+        updateSettings({ customCharset: val });
+      }
+    });
+  }
+
+  if (edgeTextInput) {
+    edgeTextInput.addEventListener('input', () => {
+      const val = edgeTextInput.value.slice(0, 64);
+      if (val.trim().length > 0) {
+        updateSettings({ asciiEdgeText: val });
+      }
+    });
+  }
+
+  if (nextPresetBtn) {
+    nextPresetBtn.addEventListener('click', () => {
+      if (onNextPreset) onNextPreset();
+    });
+  }
+
+  if (resetPaletteBtn) {
+    resetPaletteBtn.addEventListener('click', () => {
+      const st = getCurrentStation();
+      if (!st) return;
+      clearStationThemeOverride(st.slug);
+      applyStationTheme(st);
+      syncPaletteInputs();
+      if (onThemeChanged) onThemeChanged();
+    });
+  }
+
+  if (copyJsonBtn) {
+    copyJsonBtn.addEventListener('click', async () => {
+      const text = jsonPreviewEl ? jsonPreviewEl.textContent : '';
+      if (!text) return;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        copyJsonBtn.textContent = '[ COPIED JSON ]';
+        window.setTimeout(() => {
+          copyJsonBtn.textContent = '[ COPY THEME JSON ]';
+        }, 1400);
+      } catch (_) {
+        // Ignore clipboard errors
+      }
+    });
+  }
+
+  function open() {
+    if (!menu) return;
+    syncPaletteInputs();
+    syncVisualInputs(getSettings());
+    menu.hidden = false;
+  }
+
+  function close() {
+    if (!menu) return;
+    menu.hidden = true;
+  }
+
+  function toggle() {
+    if (!menu) return;
+    if (menu.hidden) open();
+    else close();
+  }
+
+  if (closeBtn) {
+    closeBtn.addEventListener('click', close);
+  }
+
+  window.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && menu && !menu.hidden) {
+      close();
+      return;
+    }
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key !== 'e' && ev.key !== 'E') return;
+    if (isEditableFocused()) return;
+    ev.preventDefault();
+    toggle();
+  });
+
+  subscribeSettings((next) => syncVisualInputs(next));
+  syncVisualInputs(getSettings());
+
+  return {
+    open,
+    close,
+    isOpen: () => Boolean(menu && !menu.hidden),
+    refreshStation: syncPaletteInputs,
+    updateRendererStatus({ mode, presetName, asciiFilter }) {
+      if (!rendererStatusEl) return;
+      const modeLabel =
+        mode === 'butterchurn-wasm'
+          ? 'Butterchurn WASM (WebGL2)'
+          : mode === '2d-fallback'
+            ? '2D Canvas Spectrum (fallback)'
+            : mode === '2d-loading'
+              ? 'Loading Butterchurn WASM...'
+              : 'Visualizer OFF';
+      const filterLabel = asciiFilter ? 'ASCII ON' : 'ASCII OFF';
+      const presetPart = presetName ? ` // ${presetName}` : '';
+      rendererStatusEl.textContent = `${modeLabel} | ${filterLabel}${presetPart}`;
+    },
+  };
+}

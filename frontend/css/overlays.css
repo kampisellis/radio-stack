@@ -1,0 +1,316 @@
+/* overlays.css — splash screen, pause notice, report modal, fullscreen about shell */
+
+/* Splash screen */
+#splash-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: var(--bg-color);
+  color: var(--theme-color);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  user-select: none;
+  padding: 24px;
+  transition: opacity 0.28s ease;
+}
+
+#splash-screen.dismissed {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.splash-inner {
+  max-width: 520px;
+  width: 100%;
+  border: 1px solid var(--theme-color);
+  background: rgba(0, 0, 0, 0.9);
+  padding: 28px 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+#splash-title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+#splash-ascii {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: pre;
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+#splash-text {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 6px 14px;
+  border: 1px solid var(--theme-color);
+}
+
+#splash-screen.ready #splash-text {
+  background-color: var(--theme-color);
+  color: #000000;
+}
+
+/* Center pause / reconnect banner */
+#pause-message {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 35;
+  padding: 10px 18px;
+  background: rgba(0, 0, 0, 0.88);
+  border: 1px solid var(--theme-color);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+/* Report modal */
+#report-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  background: rgba(0, 0, 0, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.report-modal-box {
+  width: 100%;
+  max-width: 440px;
+  background: #000000;
+  border: 1px solid var(--theme-color);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.report-modal-box h3 {
+  margin: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--theme-color);
+  font-size: 14px;
+  letter-spacing: 0.06em;
+}
+
+.report-field {
+  border: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.report-field legend,
+.report-label {
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.report-readonly-box {
+  padding: 7px 9px;
+  border: 1px solid var(--theme-color);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.report-radio-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.report-radio-row input[type='radio'] {
+  accent-color: var(--theme-color);
+  margin: 0;
+}
+
+.report-target-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.report-target-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--theme-color);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.report-target-label input[type='radio'] {
+  accent-color: var(--theme-color);
+  margin: 0;
+}
+
+#report-other-text {
+  width: 100%;
+  padding: 7px 9px;
+  font-size: 12px;
+}
+
+.report-feedback {
+  padding: 7px 9px;
+  border: 1px solid var(--theme-color);
+  font-size: 12px;
+}
+
+.report-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--theme-color);
+}
+
+.report-modal-actions button {
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.report-modal-actions button:hover {
+  background-color: var(--theme-color);
+  color: #000000;
+}
+
+/* Fullscreen About Modal (sits above main UI, above trackbar) */
+#about-page {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: var(--trackbar-h);
+  z-index: 100;
+  background: #000000;
+  color: var(--theme-color);
+  display: flex;
+  flex-direction: column;
+  padding: 18px 24px 12px;
+}
+
+.about-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--theme-color);
+  flex-shrink: 0;
+}
+
+.about-header h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+#about-close {
+  padding: 7px 14px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+#about-close:hover {
+  background-color: var(--theme-color);
+  color: #000000;
+}
+
+.about-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  margin-top: 14px;
+  border: 1px solid var(--theme-color);
+  overflow: hidden;
+}
+
+.about-sidebar {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px dashed var(--theme-color);
+  padding: 12px 0;
+  overflow-y: auto;
+}
+
+.about-tab {
+  width: 100%;
+  padding: 10px 18px;
+  border: none;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--theme-color);
+  background: transparent;
+}
+
+.about-tab:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.about-tab.active {
+  background-color: var(--theme-color);
+  color: #000000;
+  font-weight: 700;
+}
+
+.about-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 18px 24px;
+  overflow: hidden;
+}
+
+#about-back {
+  display: none;
+  align-self: flex-start;
+  margin-bottom: 10px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.about-footer {
+  padding-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.about-footer-text {
+  font-size: 11px;
+  opacity: 0.55;
+  letter-spacing: 0.05em;
+}

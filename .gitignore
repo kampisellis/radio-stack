@@ -1,0 +1,13 @@
+# Binaries & build artifacts
+result
+result-*
+*.db
+*.db-wal
+*.db-shm
+/api/radio-api
+
+# Local dev caches & Nix-materialized vendor assets
+.cache/
+.state/
+.direnv/
+frontend/vendor/

@@ -1,0 +1,190 @@
+/* mobile.css — responsive layout for viewports <= 768px */
+
+@media (max-width: 768px) {
+  :root {
+    --edge-gap: 10px;
+    --trackbar-h: 48px;
+  }
+
+  #channel-selector {
+    top: var(--edge-gap);
+    left: var(--edge-gap);
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    pointer-events: none;
+  }
+
+  #channel-selector > * {
+    pointer-events: auto;
+  }
+
+  #current-channel {
+    min-width: 170px;
+    max-width: calc(100vw - 20px);
+    height: 38px;
+    font-size: 14px;
+    padding: 0 10px;
+  }
+
+  #tutorial-tooltip {
+    font-size: 11px;
+    padding: 4px 8px;
+  }
+
+  #channel-dropdown {
+    width: min(280px, calc(100vw - 20px));
+    min-width: 0;
+  }
+
+  #top-actions {
+    top: var(--edge-gap);
+    right: var(--edge-gap);
+    gap: 4px;
+  }
+
+  .top-action-btn {
+    height: 38px;
+    padding: 0 7px;
+    font-size: 10px;
+    letter-spacing: 0.02em;
+  }
+
+  #panels-wrapper {
+    top: 58px;
+    left: var(--edge-gap);
+    right: var(--edge-gap);
+    bottom: calc(var(--trackbar-h) + 104px);
+    flex-direction: column;
+    justify-content: flex-start;
+    align-items: stretch;
+    gap: 8px;
+    overflow-y: auto;
+    pointer-events: auto;
+  }
+
+  #right-panels {
+    width: 100%;
+    align-items: stretch;
+    gap: 8px;
+    max-height: none;
+  }
+
+  .panel,
+  .panel.expanded,
+  #chat-container,
+  #chat-container.expanded,
+  #hearts-container,
+  #hearts-container.expanded {
+    width: 100%;
+  }
+
+  #history-container {
+    max-height: 200px;
+  }
+
+  #chat-container {
+    height: 240px;
+  }
+
+  #hearts-container {
+    max-height: 170px;
+  }
+
+  .expand-btn {
+    display: none;
+  }
+
+  #cover-container {
+    width: 82px;
+    height: 82px;
+    bottom: calc(var(--trackbar-h) + 10px);
+  }
+
+  #cover-placeholder-slug {
+    font-size: 11px;
+  }
+
+  #bottom-status-bar {
+    bottom: calc(var(--trackbar-h) + 10px);
+    max-width: calc(100vw - 116px);
+  }
+
+  #listeners-container {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+
+  #trackbar {
+    padding: 0 8px;
+    gap: 8px;
+  }
+
+  #volume-control {
+    display: none;
+  }
+
+  .trackbar-actions button {
+    width: 32px;
+    height: 32px;
+  }
+
+  /* About modal mobile drill-down */
+  #about-page {
+    padding: 12px 12px 8px;
+  }
+
+  .about-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .about-sidebar {
+    display: none;
+  }
+
+  .about-content {
+    padding: 12px;
+  }
+
+  #about-page.mobile-pane-open #about-back {
+    display: inline-block;
+  }
+
+  .index-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .index-card {
+    min-height: 150px;
+    padding: 12px 8px;
+  }
+
+  .ascii-icon {
+    font-size: 9px;
+  }
+
+  .station-profiles {
+    grid-template-columns: 1fr;
+  }
+
+  .setting-row {
+    flex-wrap: wrap;
+  }
+
+  #set-charset,
+  #set-zen-delay,
+  #set-meta-delay {
+    width: 140px;
+  }
+
+  .report-target-options {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  #stations-toggle {
+    display: none;
+  }
+}

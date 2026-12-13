@@ -1,0 +1,81 @@
+{
+  "site_name": "radio muega",
+  "allowed_hosts": [
+    "radio.example.com",
+    "radio.kampisellis.com"
+  ],
+  "stations": [
+    {
+      "slug": "riot",
+      "name": "RIOT",
+      "description": "Rock, Punk & Hard Rock",
+      "mount": "/listen/riot",
+      "theme": {
+        "accent": "#ff2a2a",
+        "bg": "#000000",
+        "menuBg": "#1a0000",
+        "menuText": "#ff2a2a"
+      }
+    },
+    {
+      "slug": "fuzz",
+      "name": "FUZZ",
+      "description": "Psychedelic Rock, Classic Rock Ballads & Garage Rock",
+      "mount": "/listen/fuzz",
+      "theme": {
+        "accent": "#ff9e2c",
+        "bg": "#0a0500",
+        "menuBg": "#261400",
+        "menuText": "#ff9e2c"
+      }
+    },
+    {
+      "slug": "pulse",
+      "name": "PULSE",
+      "description": "Techno & Psychedelic",
+      "mount": "/listen/pulse",
+      "theme": {
+        "accent": "#8cff00",
+        "bg": "#000800",
+        "menuBg": "#8cff00",
+        "menuText": "#000000"
+      }
+    },
+    {
+      "slug": "nocturne",
+      "name": "NOCTURNE",
+      "description": "Post-Punk, Lo-fi, Downtempo & Trip-Hop",
+      "mount": "/listen/nocturne",
+      "theme": {
+        "accent": "#ff66b2",
+        "bg": "#050014",
+        "menuBg": "#120030",
+        "menuText": "#ff66b2"
+      }
+    },
+    {
+      "slug": "groove",
+      "name": "GROOVE",
+      "description": "Reggae & Funk",
+      "mount": "/listen/groove",
+      "theme": {
+        "accent": "#f0d000",
+        "bg": "#000a06",
+        "menuBg": "#002414",
+        "menuText": "#f0d000"
+      }
+    },
+    {
+      "slug": "asphalt",
+      "name": "ASPHALT",
+      "description": "Greek Hip Hop & Rap",
+      "mount": "/listen/asphalt",
+      "theme": {
+        "accent": "#c76dff",
+        "bg": "#080012",
+        "menuBg": "#6a00b8",
+        "menuText": "#ffffff"
+      }
+    }
+  ]
+}
