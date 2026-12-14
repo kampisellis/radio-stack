@@ -297,7 +297,8 @@ func (c *Config) ValidateOrigin(origin string) bool {
 		if c.MockMode {
 			return scheme == "http" || scheme == "https"
 		}
-		return scheme == "https"
+		port := u.Port()
+		return scheme == "https" && (port == "" || port == "443")
 	}
 	return false
 }

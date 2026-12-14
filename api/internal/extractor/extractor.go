@@ -674,7 +674,7 @@ func (e *Extractor) runFFmpegCover(ctx context.Context, cleanInputPath, finalOut
 	if err != nil || info.Size() == 0 {
 		return errors.New("ffmpeg produced empty cover output")
 	}
-	if err := os.Chmod(tmpPath, 0o644); err != nil {
+	if err := os.Chmod(tmpPath, 0o640); err != nil {
 		return err
 	}
 	return os.Rename(tmpPath, finalOutPath)

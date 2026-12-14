@@ -90,11 +90,11 @@ func TestValidateHostAndOriginProductionVsMockMode(t *testing.T) {
 			t.Fatalf("production must reject host %q", bad)
 		}
 	}
-	// Production Origin requires https and allowlisted host.
+	// Production Origin requires https and allowlisted host (and rejects non-443 ports).
 	if !prod.ValidateOrigin("https://radio.prod.test") {
 		t.Fatal("expected https allowed origin to pass")
 	}
-	for _, badOrigin := range []string{"http://radio.prod.test", "http://localhost:3100", "http://127.0.0.1:3100", "https://evil.tld", ""} {
+	for _, badOrigin := range []string{"http://radio.prod.test", "https://radio.prod.test:8443", "http://localhost:3100", "http://127.0.0.1:3100", "https://evil.tld", ""} {
 		if prod.ValidateOrigin(badOrigin) {
 			t.Fatalf("production must reject origin %q", badOrigin)
 		}

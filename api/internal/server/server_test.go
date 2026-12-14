@@ -267,6 +267,10 @@ func TestStaticFrontendDisablesDirectoryListings(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(frontDir, ".env"), []byte("SECRET=1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	robotsBody := "User-agent: *\nDisallow: /listen/\nDisallow: /api/\n\nUser-agent: GPTBot\nDisallow: /\n"
+	if err := os.WriteFile(filepath.Join(frontDir, "robots.txt"), []byte(robotsBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	srv, _, _ := newTestEnv(t, false, frontDir, "")
 
@@ -276,6 +280,20 @@ func TestStaticFrontendDisablesDirectoryListings(t *testing.T) {
 	srv.ServeHTTP(wRoot, rRoot)
 	if wRoot.Code != http.StatusOK || !strings.Contains(wRoot.Body.String(), "<h1>Radio</h1>") {
 		t.Fatalf("expected index.html at /, got %d %q", wRoot.Code, wRoot.Body.String())
+	}
+
+	// /robots.txt serves cleanly with 200 OK and text/plain.
+	rRobots := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	wRobots := httptest.NewRecorder()
+	srv.ServeHTTP(wRobots, rRobots)
+	if wRobots.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /robots.txt, got %d", wRobots.Code)
+	}
+	if ct := wRobots.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+		t.Fatalf("expected text/plain Content-Type for /robots.txt, got %q", ct)
+	}
+	if got := wRobots.Body.String(); !strings.Contains(got, "Disallow: /listen/") || !strings.Contains(got, "Disallow: /api/") || !strings.Contains(got, "User-agent: GPTBot") {
+		t.Fatalf("unexpected /robots.txt body: %q", got)
 	}
 
 	// Regular static asset works.
@@ -317,7 +335,7 @@ func TestStaticFrontendDisablesDirectoryListings(t *testing.T) {
 	if wMock.Code != http.StatusOK {
 		t.Fatalf("expected 200 in mock mode, got %d", wMock.Code)
 	}
-	wantCSP := "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; connect-src 'self'; font-src 'self'"
+	wantCSP := "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 	if got := wMock.Header().Get("Content-Security-Policy"); got != wantCSP {
 		t.Fatalf("expected MOCK_MODE CSP %q, got %q", wantCSP, got)
 	}
@@ -387,6 +405,90 @@ func TestProductionPlaylistsEnforceHTTPSAndHostAllowlist(t *testing.T) {
 		srv.ServeHTTP(wBad, rBad)
 		if wBad.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400 for untrusted Host %q, got %d", badHost, wBad.Code)
+		}
+	}
+}
+
+func TestProductionMuegaDomainHostAllowlistAndOrigin(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := &config.Config{
+		SiteName: "radio muega",
+		Stations: []config.Station{
+			{
+				Slug:        "riot",
+				Name:        "RIOT",
+				Description: "Punk & Hard Rock",
+				Mount:       "/listen/riot",
+			},
+		},
+		AllowedHosts:     []string{"muega.cc", "radio.kampisellis.com"},
+		StateDir:         tmp,
+		CacheDir:         tmp,
+		InternalAPIToken: "internal-secret-token",
+		AdminToken:       "admin-secret-token",
+		MockMode:         false,
+	}
+	if err := cfg.NormalizeAndValidate(); err != nil {
+		t.Fatalf("NormalizeAndValidate failed: %v", err)
+	}
+	st, err := store.Open(filepath.Join(tmp, "radio.db"))
+	if err != nil {
+		t.Fatalf("store.Open failed: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	srv, err := New(Dependencies{
+		Config:      cfg,
+		Store:       st,
+		ChatLimiter: security.NewRateLimiter(10, 10, 50, 50),
+	})
+	if err != nil {
+		t.Fatalf("server.New failed: %v", err)
+	}
+
+	for _, allowed := range []string{"muega.cc", "radio.kampisellis.com"} {
+		req := httptest.NewRequest(http.MethodGet, "/streams.m3u", nil)
+		req.Host = allowed
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		wantURL := "https://" + allowed + "/listen/riot"
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), wantURL) {
+			t.Fatalf("expected 200 with %q for host %q, got %d %q", wantURL, allowed, rec.Code, rec.Body.String())
+		}
+	}
+
+	for _, rejected := range []string{"radio.ikampi.dev", "evil.muega.cc", "localhost:3100"} {
+		req := httptest.NewRequest(http.MethodGet, "/streams.json", nil)
+		req.Host = rejected
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for untrusted host %q, got %d", rejected, rec.Code)
+		}
+	}
+
+	// Origin check accepts https://muega.cc and rejects spoofed port or old domain.
+	rGood := httptest.NewRequest(http.MethodPost, "/api/chat", strings.NewReader(`{"username":"dj","message":"hi","station":"riot"}`))
+	rGood.RemoteAddr = "127.0.0.1:4321"
+	rGood.Header.Set("X-Real-IP", "203.0.113.5")
+	rGood.Header.Set("Origin", "https://muega.cc")
+	rGood.Header.Set("Content-Type", "application/json")
+	wGood := httptest.NewRecorder()
+	srv.ServeHTTP(wGood, rGood)
+	if wGood.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for Origin https://muega.cc, got %d: %s", wGood.Code, wGood.Body.String())
+	}
+
+	for _, badOrigin := range []string{"http://muega.cc", "https://muega.cc:8443", "https://radio.ikampi.dev"} {
+		rBad := httptest.NewRequest(http.MethodPost, "/api/chat", strings.NewReader(`{"username":"dj","message":"hi","station":"riot"}`))
+		rBad.RemoteAddr = "127.0.0.1:4321"
+		rBad.Header.Set("X-Real-IP", "203.0.113.5")
+		rBad.Header.Set("Origin", badOrigin)
+		rBad.Header.Set("Content-Type", "application/json")
+		wBad := httptest.NewRecorder()
+		srv.ServeHTTP(wBad, rBad)
+		if wBad.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for Origin %q, got %d", badOrigin, wBad.Code)
 		}
 	}
 }

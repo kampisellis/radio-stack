@@ -30,7 +30,7 @@ import (
 const (
 	maxPostBodyBytes = 4096 // 4 KiB strict limit on all POST bodies
 	// Production CSP mirrored in MOCK_MODE so local browser verification enforces identical rules.
-	mockModeCSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; connect-src 'self'; font-src 'self'"
+	mockModeCSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 )
 
 var coverFilenamePattern = regexp.MustCompile(`^[a-f0-9]{16,64}\.webp$`)
@@ -1030,6 +1030,7 @@ func (s *Server) validatePublicPost(w http.ResponseWriter, r *http.Request, limi
 }
 
 func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
+	w.Header().Set("Cache-Control", "no-store")
 	tok := security.ExtractToken(r, "X-Admin-Token")
 	if !security.VerifyToken(s.cfg.AdminToken, tok) {
 		writeError(w, http.StatusUnauthorized, "unauthorized")

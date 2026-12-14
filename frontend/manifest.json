@@ -1,6 +1,6 @@
 {
-  "name": "Radio Muega Remastered",
-  "short_name": "Radio Muega Remastered",
+  "name": "radio muega",
+  "short_name": "radio muega",
   "description": "Self-hosted multi-station web radio with 6 thematic streams",
   "start_url": "/",
   "scope": "/",

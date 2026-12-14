@@ -251,6 +251,7 @@ func run(logger *slog.Logger) error {
 		Handler:           srvHandler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 16,
 	}
 
 	errCh := make(chan error, 1)

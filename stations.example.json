@@ -1,7 +1,7 @@
 {
-  "site_name": "Radio Muega Remastered",
+  "site_name": "radio muega",
   "allowed_hosts": [
-    "radio.example.com",
+    "muega.cc",
     "radio.kampisellis.com"
   ],
   "stations": [
