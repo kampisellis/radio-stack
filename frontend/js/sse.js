@@ -103,6 +103,10 @@ export function createSSEClient(handlers) {
       const data = parseEventData(ev);
       if (data && handlers.onHeart) handlers.onHeart(data);
     });
+
+    es.addEventListener('hearts_clear', () => {
+      if (handlers.onHeartsClear) handlers.onHeartsClear();
+    });
   }
 
   // Resync if returning to a tab after network sleep while disconnected.

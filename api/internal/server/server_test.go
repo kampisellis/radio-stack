@@ -694,3 +694,171 @@ func TestReportStructuredReasons(t *testing.T) {
 		t.Fatalf("expected 400 for unknown reason, got %d", w.Code)
 	}
 }
+
+func TestAdminClearHearts(t *testing.T) {
+	srv, st, broker := newTestEnv(t, false, "", "")
+	ctx := context.Background()
+
+	// Seed station deck, now_playing, play_history, chat, and hearts.
+	if _, err := st.SyncStationTracks(ctx, "alpha", []store.ScannedTrackInput{
+		{RelPath: "01.mp3", AbsPath: "/radio/alpha/01.mp3", FileSize: 128, ModTime: 1000, Artist: "Band One", Title: "Song One"},
+		{RelPath: "02.mp3", AbsPath: "/radio/alpha/02.mp3", FileSize: 128, ModTime: 1000, Artist: "Band Two", Title: "Song Two"},
+		{RelPath: "03.mp3", AbsPath: "/radio/alpha/03.mp3", FileSize: 128, ModTime: 1000, Artist: "Band Three", Title: "Song Three"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.NextTrack(ctx, "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	deckBefore, err := st.DeckTrackIDs(ctx, "alpha")
+	if err != nil || len(deckBefore) != 2 {
+		t.Fatalf("expected 2 remaining deck entries, got %v err=%v", deckBefore, err)
+	}
+	if _, _, err := st.SetNowPlaying(ctx, store.NowPlaying{
+		StationSlug: "alpha",
+		Artist:      "Band One",
+		Title:       "Song One",
+		Duration:    200,
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddChatMessage(ctx, "tester", "pre-launch test msg", "alpha", "198.51.100.1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddHeart(ctx, "alpha", "tester", "Band One", "Song One", "198.51.100.1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddHeart(ctx, "alpha", "anon", "Band Two", "Song Two", "198.51.100.2"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Missing or invalid admin token -> 401 with Cache-Control: no-store, hearts untouched.
+	for _, tok := range []string{"", "wrong-token"} {
+		req := httptest.NewRequest(http.MethodDelete, "/api/admin/hearts", nil)
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for token %q, got %d", tok, rec.Code)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Fatalf("expected Cache-Control: no-store on 401, got %q", cc)
+		}
+	}
+	if hearts, err := st.ListHearts(ctx, 50); err != nil || len(hearts) != 2 {
+		t.Fatalf("unauthorized requests must not clear hearts: len=%d err=%v", len(hearts), err)
+	}
+
+	// 2. Authorized DELETE /api/admin/hearts clears hearts, sets Cache-Control: no-store,
+	//    broadcasts SSE hearts_clear, and preserves chat, history, now_playing & station_decks.
+	sub, err := broker.Subscribe("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer broker.Unsubscribe(sub)
+
+	rClearHearts := httptest.NewRequest(http.MethodDelete, "/api/admin/hearts", nil)
+	rClearHearts.Header.Set("Authorization", "Bearer admin-secret-token")
+	wClearHearts := httptest.NewRecorder()
+	srv.ServeHTTP(wClearHearts, rClearHearts)
+	if wClearHearts.Code != http.StatusOK {
+		t.Fatalf("expected 200 from DELETE /api/admin/hearts, got %d: %s", wClearHearts.Code, wClearHearts.Body.String())
+	}
+	if cc := wClearHearts.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("expected Cache-Control: no-store on 200, got %q", cc)
+	}
+	if !strings.Contains(wClearHearts.Body.String(), `"cleared":true`) {
+		t.Fatalf("expected {\"cleared\":true}, got %q", wClearHearts.Body.String())
+	}
+
+	select {
+	case ev := <-sub.Events():
+		frame := string(ev)
+		if !strings.Contains(frame, "event: hearts_clear\n") || !strings.Contains(frame, `"cleared":true`) {
+			t.Fatalf("expected SSE hearts_clear event, got %q", frame)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for SSE hearts_clear broadcast")
+	}
+
+	// Verify /api/state reflects empty hearts [] while preserving chat, history, now_playing, and station_decks.
+	rState := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	wState := httptest.NewRecorder()
+	srv.ServeHTTP(wState, rState)
+	if wState.Code != http.StatusOK {
+		t.Fatalf("expected 200 from /api/state, got %d", wState.Code)
+	}
+	if !strings.Contains(wState.Body.String(), `"hearts":[]`) {
+		t.Fatalf("expected \"hearts\":[] in /api/state, got %s", wState.Body.String())
+	}
+	var stResp stateResponse
+	if err := json.Unmarshal(wState.Body.Bytes(), &stResp); err != nil {
+		t.Fatalf("unmarshal /api/state failed: %v", err)
+	}
+	if len(stResp.Hearts) != 0 {
+		t.Fatalf("expected 0 hearts, got %d", len(stResp.Hearts))
+	}
+	if len(stResp.Chat) != 1 {
+		t.Fatalf("expected chat preserved (1 msg), got %d", len(stResp.Chat))
+	}
+	if len(stResp.History["alpha"]) != 1 {
+		t.Fatalf("expected alpha play_history preserved (1 item), got %d", len(stResp.History["alpha"]))
+	}
+	if len(stResp.Stations) == 0 || stResp.Stations[0].NowPlaying == nil || stResp.Stations[0].NowPlaying.Title != "Song One" {
+		t.Fatalf("expected now_playing preserved, got %+v", stResp.Stations)
+	}
+	deckAfter, err := st.DeckTrackIDs(ctx, "alpha")
+	if err != nil || len(deckAfter) != len(deckBefore) || deckAfter[0] != deckBefore[0] || deckAfter[1] != deckBefore[1] {
+		t.Fatalf("expected station_decks untouched: before=%v after=%v err=%v", deckBefore, deckAfter, err)
+	}
+
+	// 3. POST /api/admin/hearts/clear alias with X-Admin-Token also clears hearts & emits hearts_clear.
+	if _, err := st.AddHeart(ctx, "alpha", "tester2", "Band One", "Song One", "198.51.100.3"); err != nil {
+		t.Fatal(err)
+	}
+	rClearAlias := httptest.NewRequest(http.MethodPost, "/api/admin/hearts/clear", nil)
+	rClearAlias.Header.Set("X-Admin-Token", "admin-secret-token")
+	wClearAlias := httptest.NewRecorder()
+	srv.ServeHTTP(wClearAlias, rClearAlias)
+	if wClearAlias.Code != http.StatusOK || wClearAlias.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected 200 + no-store from POST /api/admin/hearts/clear, got %d cc=%q", wClearAlias.Code, wClearAlias.Header().Get("Cache-Control"))
+	}
+	select {
+	case ev := <-sub.Events():
+		if !strings.Contains(string(ev), "event: hearts_clear\n") {
+			t.Fatalf("expected SSE hearts_clear event from alias, got %q", string(ev))
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for SSE hearts_clear from alias")
+	}
+
+	// 4. Clearing chat via DELETE /api/admin/chat leaves /api/state with both "chat":[] and "hearts":[],
+	//    still preserving history and station_decks.
+	rClearChat := httptest.NewRequest(http.MethodDelete, "/api/admin/chat", nil)
+	rClearChat.Header.Set("X-Admin-Token", "admin-secret-token")
+	wClearChat := httptest.NewRecorder()
+	srv.ServeHTTP(wClearChat, rClearChat)
+	if wClearChat.Code != http.StatusOK || wClearChat.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected 200 + no-store from DELETE /api/admin/chat, got %d", wClearChat.Code)
+	}
+	select {
+	case ev := <-sub.Events():
+		if !strings.Contains(string(ev), "event: chat_clear\n") {
+			t.Fatalf("expected SSE chat_clear event, got %q", string(ev))
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for SSE chat_clear")
+	}
+
+	rState2 := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	wState2 := httptest.NewRecorder()
+	srv.ServeHTTP(wState2, rState2)
+	if !strings.Contains(wState2.Body.String(), `"chat":[]`) || !strings.Contains(wState2.Body.String(), `"hearts":[]`) {
+		t.Fatalf("expected empty chat and hearts in /api/state, got %s", wState2.Body.String())
+	}
+	if hist, err := st.GetHistory(ctx, "alpha", 10); err != nil || len(hist) != 1 {
+		t.Fatalf("expected history still preserved after both clears, got len=%d err=%v", len(hist), err)
+	}
+}

@@ -171,6 +171,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/admin/chat/{id}", s.handleAdminDeleteChat)
 	s.mux.HandleFunc("POST /api/admin/chat/clear", s.handleAdminClearChat)
 	s.mux.HandleFunc("DELETE /api/admin/chat", s.handleAdminClearChat)
+	s.mux.HandleFunc("POST /api/admin/hearts/clear", s.handleAdminClearHearts)
+	s.mux.HandleFunc("DELETE /api/admin/hearts", s.handleAdminClearHearts)
 	s.mux.HandleFunc("GET /api/admin/bans", s.handleAdminListBans)
 	s.mux.HandleFunc("POST /api/admin/bans", s.handleAdminBanIP)
 	s.mux.HandleFunc("DELETE /api/admin/bans", s.handleAdminUnbanIP)
@@ -810,6 +812,18 @@ func (s *Server) handleAdminClearChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.broker.Broadcast("chat_clear", map[string]bool{"cleared": true})
+	writeJSON(w, http.StatusOK, map[string]bool{"cleared": true})
+}
+
+func (s *Server) handleAdminClearHearts(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	if err := s.store.ClearHearts(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to clear hearts")
+		return
+	}
+	s.broker.Broadcast("hearts_clear", map[string]bool{"cleared": true})
 	writeJSON(w, http.StatusOK, map[string]bool{"cleared": true})
 }
 

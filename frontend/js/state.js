@@ -246,6 +246,10 @@ export function prependHeartItem(heart) {
   return true;
 }
 
+export function clearHearts() {
+  state.hearts = [];
+}
+
 export async function fetchState() {
   const res = await fetch('/api/state', {
     method: 'GET',

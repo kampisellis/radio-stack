@@ -316,6 +316,7 @@ export function initPanels({ onFeedback }) {
       }
     }
     heartsMessages.replaceChildren(frag);
+    heartsMessages.scrollTop = 0;
   }
 
   function prependHeartDOM(item) {

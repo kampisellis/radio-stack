@@ -767,6 +767,14 @@ func (s *Store) ListHearts(ctx context.Context, limit int) ([]HeartItem, error) 
 	return out, rows.Err()
 }
 
+// ClearHearts deletes all <3_TRACKS entries.
+func (s *Store) ClearHearts(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `DELETE FROM hearts`)
+	return err
+}
+
 // BanIP inserts or updates a normalized IP ban (expiresAt == 0 means permanent).
 func (s *Store) BanIP(ctx context.Context, ipKey, reason string, expiresAt int64) error {
 	s.mu.Lock()

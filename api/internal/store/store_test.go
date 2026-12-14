@@ -221,3 +221,70 @@ func TestPruningLimitsHistoryAndChat(t *testing.T) {
 		t.Fatalf("expected chat pruned to %d, got %d", MaxChatMessages, len(msgs))
 	}
 }
+
+func TestClearHeartsPreservesHistoryDecksAndChat(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "hearts.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if _, err := st.SyncStationTracks(ctx, "riot", []ScannedTrackInput{
+		{RelPath: "a.mp3", AbsPath: "/radio/riot/a.mp3", FileSize: 100, ModTime: 1000, Artist: "Band A", Title: "Song A"},
+		{RelPath: "b.mp3", AbsPath: "/radio/riot/b.mp3", FileSize: 100, ModTime: 1000, Artist: "Band B", Title: "Song B"},
+		{RelPath: "c.mp3", AbsPath: "/radio/riot/c.mp3", FileSize: 100, ModTime: 1000, Artist: "Band C", Title: "Song C"},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.NextTrack(ctx, "riot"); err != nil {
+		t.Fatal(err)
+	}
+	deckBefore, err := st.DeckTrackIDs(ctx, "riot")
+	if err != nil || len(deckBefore) != 2 {
+		t.Fatalf("expected 2 remaining deck tracks, got %v err=%v", deckBefore, err)
+	}
+
+	if _, _, err := st.SetNowPlaying(ctx, NowPlaying{
+		StationSlug: "riot",
+		Artist:      "Band A",
+		Title:       "Song A",
+		Duration:    180,
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddChatMessage(ctx, "dj", "hello", "riot", "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddHeart(ctx, "riot", "listener", "Band A", "Song A", "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddHeart(ctx, "riot", "anon", "Band B", "Song B", "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.ClearHearts(ctx); err != nil {
+		t.Fatalf("ClearHearts failed: %v", err)
+	}
+
+	hearts, err := st.ListHearts(ctx, 50)
+	if err != nil || len(hearts) != 0 {
+		t.Fatalf("expected 0 hearts after ClearHearts, got %d err=%v", len(hearts), err)
+	}
+	msgs, err := st.ListChatMessages(ctx, 50)
+	if err != nil || len(msgs) != 1 {
+		t.Fatalf("expected chat untouched (1 message), got %d err=%v", len(msgs), err)
+	}
+	hist, err := st.GetHistory(ctx, "riot", 50)
+	if err != nil || len(hist) != 1 {
+		t.Fatalf("expected history untouched (1 entry), got %d err=%v", len(hist), err)
+	}
+	np, err := st.GetNowPlaying(ctx, "riot")
+	if err != nil || np == nil || np.Title != "Song A" {
+		t.Fatalf("expected now_playing untouched, got %+v err=%v", np, err)
+	}
+	deckAfter, err := st.DeckTrackIDs(ctx, "riot")
+	if err != nil || len(deckAfter) != len(deckBefore) || deckAfter[0] != deckBefore[0] || deckAfter[1] != deckBefore[1] {
+		t.Fatalf("expected station_decks untouched: before=%v after=%v err=%v", deckBefore, deckAfter, err)
+	}
+}

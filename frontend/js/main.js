@@ -17,6 +17,7 @@ import {
   removeChatMessage,
   clearChatMessages,
   prependHeartItem,
+  clearHearts,
   formatTrackShort,
 } from './state.js';
 import { createSSEClient } from './sse.js';
@@ -522,6 +523,10 @@ async function bootstrap() {
       if (prependHeartItem(heart)) {
         panels.prependHeartDOM(heart);
       }
+    },
+    onHeartsClear: () => {
+      clearHearts();
+      panels.renderHearts();
     },
   });
 }
