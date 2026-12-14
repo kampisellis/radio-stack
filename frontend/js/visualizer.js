@@ -1,4 +1,4 @@
-/* visualizer.js — Station-curated Butterchurn WASM (24-30 FPS flow cap, beat-synced shuffle bag) + GPU WebGL2 ASCII glyph-atlas + Kick-Onset Beat Detector */
+/* visualizer.js — Clean Butterchurn WASM + WebGL2 GPU ASCII pipeline with monotonic auto-cycling, per-station decks, WebGL recovery & kick-onset reactivity */
 
 import { isTouchDevice } from './settings.js';
 import { createAsciiRenderer } from './ascii-gpu.js';
@@ -9,15 +9,19 @@ const ASCII_BANNER_FADE_IN_MS = 1400;
 const ASCII_BANNER_HOLD_MS = 5400;
 const ASCII_BANNER_FADE_OUT_MS = 2400;
 const ASCII_BANNER_TOTAL_MS = ASCII_BANNER_FADE_IN_MS + ASCII_BANNER_HOLD_MS + ASCII_BANNER_FADE_OUT_MS;
-const TRACK_CHANGE_COOLDOWN_MS = 12000;
-const BEAT_SYNC_WINDOW_MS = 2500;
-const RESHUFFLE_TAIL_GUARD = 3;
-const MAX_PRESET_SHADER_CHARS = 4800;
-const FALLBACK_CHARSET = ' .:-=+*#%@';
 
-// Empirically identified WASM-crashing presets excluded from every pool & fallback
+const TRACK_CHANGE_COOLDOWN_MS = 8000;
+const BEAT_SYNC_HARD_TIMEOUT_MS = 1500;
+const RESHUFFLE_TAIL_GUARD = 5;
+const MAX_PRESET_SHADER_CHARS = 4800;
+const MAX_CONSECUTIVE_RENDER_ERRORS = 6;
+const MAX_INIT_RETRIES = 2;
+const FALLBACK_CHARSET = ' .,:;-~=+*#%@';
+
+// Empirically identified WASM-trapping presets excluded from every pool
 const BLOCKED_PRESETS = new Set([
   'Flexi + Martin - astral projection',
+  'Rovastar & Loadus + Zylot - FractalDrop (Spark Machine v2.0)',
 ]);
 
 const BUILTIN_SAMPLERS = new Set([
@@ -33,39 +37,123 @@ const BUILTIN_SAMPLERS = new Set([
   'sampler_pw_noisevol_hq', 'sampler_fw_noisevol_hq', 'sampler_fc_noisevol_hq', 'sampler_pc_noisevol_hq',
 ]);
 
-// Station-curated visual & audio-reactivity profiles (35 exclusive lightweight presets per station, 0 overlaps,
-// frequent smooth beat-synced cycling, tailored EQ/headroom, 2-tone palette harmony, 13-14.5px GPU ASCII).
+// Station-curated visual & audio-reactivity profiles (28 distinct WASM-safe presets per station, 0 overlaps)
 export const STATION_VISUAL_PROFILES = {
   riot: {
     label: 'RIOT',
     defaultMode: 'ascii',
     hybridGlow: 0.14,
     zenGlow: 0.24,
-    asciiFontSize: 14.5,
+    asciiFontSize: 14,
     targetFps: 30,
-    cycleMs: 18000,
-    blendSec: 2.0,
+    cycleMs: 14000,
+    blendSec: 1.8,
     beatSyncWaitQuiet: false,
-    charset: ' .:-=+*#%@',
-    colorMix: 0.34,
-    secondaryRGB: [255, 195, 170],
-    analysisGain: 0.5,
-    analysisEQ: { type: 'peaking', frequency: 1100, Q: 0.9, gain: 4.5 },
+    charset: ' .,:;-~=+*#%@',
+    colorMix: 0.62,
+    secondaryRGB: [255, 195, 145],
+    analysisGain: 0.48,
+    analysisEQ: { type: 'peaking', frequency: 1100, Q: 0.9, gain: 4.0 },
     bandWeights: { bass: 0.48, mid: 0.42, high: 0.1 },
     kickMix: { sub: 0.62, mid: 0.38 },
-    kickSensitivity: 1.05,
-    beatFloor: 0.036,
+    kickSensitivity: 1.08,
+    beatFloor: 0.032,
     attack: 0.68,
     release: 0.2,
-    contrast: 1.24,
-    blackFloor: 0.13,
-    gamma: 0.88,
-    highlightKnee: 0.3,
-    react: [0.038, 0.04, 0.0, 0.0],
-    sparkleStrength: 0.58,
-    avoidMuddyRed: false,
-    remixModes: [0, 1],
+    contrast: 1.16,
+    blackFloor: 0.055,
+    gamma: 0.9,
+    highlightKnee: 0.24,
+    react: [0.028, 0.035, 0.0, 0.0],
+    sparkleStrength: 0.48,
     presets: STATION_PRESET_POOLS.riot,
+  },
+  asphalt: {
+    label: 'ASPHALT',
+    defaultMode: 'ascii',
+    hybridGlow: 0.16,
+    zenGlow: 0.26,
+    asciiFontSize: 14,
+    targetFps: 30,
+    cycleMs: 16000,
+    blendSec: 2.0,
+    beatSyncWaitQuiet: false,
+    charset: ' .,:;-+=xX$#@',
+    colorMix: 0.66,
+    secondaryRGB: [68, 220, 255],
+    analysisGain: 0.54,
+    analysisEQ: { type: 'lowshelf', frequency: 105, Q: 0.9, gain: 4.5 },
+    bandWeights: { bass: 0.58, mid: 0.28, high: 0.14 },
+    kickMix: { sub: 0.82, mid: 0.18 },
+    kickSensitivity: 1.1,
+    beatFloor: 0.032,
+    attack: 0.64,
+    release: 0.2,
+    contrast: 1.15,
+    blackFloor: 0.055,
+    gamma: 0.9,
+    highlightKnee: 0.24,
+    react: [0.028, 0.04, 0.006, 0.0],
+    sparkleStrength: 0.5,
+    presets: STATION_PRESET_POOLS.asphalt,
+  },
+  pulse: {
+    label: 'PULSE',
+    defaultMode: 'hybrid',
+    hybridGlow: 0.24,
+    zenGlow: 0.4,
+    asciiFontSize: 13,
+    targetFps: 30,
+    cycleMs: 18000,
+    blendSec: 3.5,
+    beatSyncWaitQuiet: false,
+    charset: ' .,:;-~=+*x#%@',
+    colorMix: 0.72,
+    secondaryRGB: [32, 224, 255],
+    analysisGain: 0.52,
+    analysisEQ: { type: 'lowshelf', frequency: 120, Q: 0.8, gain: 4.2 },
+    bandWeights: { bass: 0.62, mid: 0.14, high: 0.24 },
+    kickMix: { sub: 0.88, mid: 0.12 },
+    kickSensitivity: 1.08,
+    beatFloor: 0.032,
+    attack: 0.72,
+    release: 0.22,
+    contrast: 1.14,
+    blackFloor: 0.05,
+    gamma: 0.88,
+    highlightKnee: 0.24,
+    react: [0.026, 0.045, 0.0, 0.0],
+    sparkleStrength: 0.54,
+    presets: STATION_PRESET_POOLS.pulse,
+  },
+  groove: {
+    label: 'GROOVE',
+    defaultMode: 'hybrid',
+    hybridGlow: 0.2,
+    zenGlow: 0.34,
+    asciiFontSize: 13.5,
+    targetFps: 25,
+    cycleMs: 20000,
+    blendSec: 4.0,
+    beatSyncWaitQuiet: false,
+    charset: ' .,:;-~=+*#%@',
+    colorMix: 0.7,
+    secondaryRGB: [44, 214, 102],
+    analysisGain: 0.62,
+    analysisEQ: { type: 'lowshelf', frequency: 125, Q: 0.75, gain: 4.8 },
+    bandWeights: { bass: 0.66, mid: 0.24, high: 0.1 },
+    kickMix: { sub: 0.84, mid: 0.16 },
+    kickSensitivity: 1.24,
+    beatFloor: 0.026,
+    attack: 0.36,
+    release: 0.12,
+    contrast: 1.12,
+    blackFloor: 0.055,
+    gamma: 0.9,
+    highlightKnee: 0.24,
+    react: [0.016, 0.12, 0.012, 0.04],
+    sparkleStrength: 0.36,
+    presets: STATION_PRESET_POOLS.groove,
   },
   fuzz: {
     label: 'FUZZ',
@@ -73,61 +161,28 @@ export const STATION_VISUAL_PROFILES = {
     hybridGlow: 0.2,
     zenGlow: 0.34,
     asciiFontSize: 13.5,
-    targetFps: 28,
-    cycleMs: 26000,
-    blendSec: 6.0,
+    targetFps: 26,
+    cycleMs: 20000,
+    blendSec: 4.5,
     beatSyncWaitQuiet: false,
-    charset: " .':~^*oO8@",
-    colorMix: 0.54,
+    charset: " .,:;'~^*oO8@",
+    colorMix: 0.74,
     secondaryRGB: [224, 62, 168],
-    analysisGain: 0.6,
-    analysisEQ: { type: 'peaking', frequency: 720, Q: 0.8, gain: 4.5 },
+    analysisGain: 0.58,
+    analysisEQ: { type: 'peaking', frequency: 720, Q: 0.8, gain: 4.2 },
     bandWeights: { bass: 0.44, mid: 0.48, high: 0.08 },
     kickMix: { sub: 0.68, mid: 0.32 },
     kickSensitivity: 1.18,
-    beatFloor: 0.032,
-    attack: 0.34,
-    release: 0.09,
-    contrast: 1.16,
-    blackFloor: 0.12,
-    gamma: 0.86,
-    highlightKnee: 0.28,
-    react: [0.016, 0.26, 0.0, 0.05],
-    sparkleStrength: 0.38,
-    avoidMuddyRed: false,
-    remixModes: [0, 1, 3],
+    beatFloor: 0.03,
+    attack: 0.36,
+    release: 0.1,
+    contrast: 1.14,
+    blackFloor: 0.05,
+    gamma: 0.88,
+    highlightKnee: 0.24,
+    react: [0.016, 0.18, 0.0, 0.04],
+    sparkleStrength: 0.34,
     presets: STATION_PRESET_POOLS.fuzz,
-  },
-  pulse: {
-    label: 'PULSE',
-    defaultMode: 'hybrid',
-    hybridGlow: 0.26,
-    zenGlow: 0.44,
-    asciiFontSize: 13,
-    targetFps: 30,
-    cycleMs: 24000,
-    blendSec: 5.0,
-    beatSyncWaitQuiet: false,
-    charset: ' .,:;+=xX#%@',
-    colorMix: 0.56,
-    secondaryRGB: [32, 224, 255],
-    analysisGain: 0.54,
-    analysisEQ: { type: 'lowshelf', frequency: 120, Q: 0.8, gain: 4.5 },
-    bandWeights: { bass: 0.62, mid: 0.14, high: 0.24 },
-    kickMix: { sub: 0.88, mid: 0.12 },
-    kickSensitivity: 1.05,
-    beatFloor: 0.036,
-    attack: 0.72,
-    release: 0.22,
-    contrast: 1.2,
-    blackFloor: 0.12,
-    gamma: 0.86,
-    highlightKnee: 0.28,
-    react: [0.034, 0.06, 0.0, 0.0],
-    sparkleStrength: 0.68,
-    avoidMuddyRed: true,
-    remixModes: [0, 1, 2, 3],
-    presets: STATION_PRESET_POOLS.pulse,
   },
   nocturne: {
     label: 'NOCTURNE',
@@ -136,91 +191,27 @@ export const STATION_VISUAL_PROFILES = {
     zenGlow: 0.3,
     asciiFontSize: 13.5,
     targetFps: 24,
-    cycleMs: 30000,
-    blendSec: 7.5,
+    cycleMs: 22000,
+    blendSec: 5.0,
     beatSyncWaitQuiet: true,
-    charset: ' .,:;-~=+*',
-    colorMix: 0.36,
+    charset: ' .,:;-~=+*#%@',
+    colorMix: 0.66,
     secondaryRGB: [158, 92, 255],
-    analysisGain: 0.66,
+    analysisGain: 0.65,
     analysisEQ: { type: 'lowpass', frequency: 2200, Q: 0.75, gain: 0 },
     bandWeights: { bass: 0.66, mid: 0.24, high: 0.1 },
     kickMix: { sub: 0.82, mid: 0.18 },
-    kickSensitivity: 1.38,
+    kickSensitivity: 1.32,
     beatFloor: 0.022,
-    attack: 0.24,
-    release: 0.07,
-    contrast: 1.08,
-    blackFloor: 0.16,
-    gamma: 0.94,
-    highlightKnee: 0.34,
-    react: [0.008, 0.08, 0.0, 0.18],
-    sparkleStrength: 0.36,
-    avoidMuddyRed: false,
-    remixModes: [0, 3],
+    attack: 0.26,
+    release: 0.08,
+    contrast: 1.1,
+    blackFloor: 0.065,
+    gamma: 0.92,
+    highlightKnee: 0.26,
+    react: [0.008, 0.06, 0.0, 0.12],
+    sparkleStrength: 0.32,
     presets: STATION_PRESET_POOLS.nocturne,
-  },
-  groove: {
-    label: 'GROOVE',
-    defaultMode: 'hybrid',
-    hybridGlow: 0.2,
-    zenGlow: 0.32,
-    asciiFontSize: 14,
-    targetFps: 25,
-    cycleMs: 26000,
-    blendSec: 5.5,
-    beatSyncWaitQuiet: false,
-    charset: ' .~-=+*#%@',
-    colorMix: 0.52,
-    secondaryRGB: [44, 214, 102],
-    analysisGain: 0.64,
-    analysisEQ: { type: 'lowshelf', frequency: 125, Q: 0.75, gain: 5.2 },
-    bandWeights: { bass: 0.66, mid: 0.24, high: 0.1 },
-    kickMix: { sub: 0.84, mid: 0.16 },
-    kickSensitivity: 1.28,
-    beatFloor: 0.026,
-    attack: 0.34,
-    release: 0.11,
-    contrast: 1.13,
-    blackFloor: 0.12,
-    gamma: 0.88,
-    highlightKnee: 0.28,
-    react: [0.018, 0.16, 0.016, 0.06],
-    sparkleStrength: 0.4,
-    avoidMuddyRed: false,
-    remixModes: [0, 1, 3],
-    presets: STATION_PRESET_POOLS.groove,
-  },
-  asphalt: {
-    label: 'ASPHALT',
-    defaultMode: 'ascii',
-    hybridGlow: 0.16,
-    zenGlow: 0.26,
-    asciiFontSize: 14.5,
-    targetFps: 30,
-    cycleMs: 20000,
-    blendSec: 2.2,
-    beatSyncWaitQuiet: false,
-    charset: ' .,:;+=xX$#@',
-    colorMix: 0.42,
-    secondaryRGB: [68, 220, 255],
-    analysisGain: 0.56,
-    analysisEQ: { type: 'lowshelf', frequency: 105, Q: 0.9, gain: 5.2 },
-    bandWeights: { bass: 0.58, mid: 0.28, high: 0.14 },
-    kickMix: { sub: 0.82, mid: 0.18 },
-    kickSensitivity: 1.08,
-    beatFloor: 0.034,
-    attack: 0.64,
-    release: 0.2,
-    contrast: 1.22,
-    blackFloor: 0.13,
-    gamma: 0.88,
-    highlightKnee: 0.3,
-    react: [0.036, 0.05, 0.008, 0.0],
-    sparkleStrength: 0.62,
-    avoidMuddyRed: false,
-    remixModes: [0, 1],
-    presets: STATION_PRESET_POOLS.asphalt,
   },
 };
 
@@ -230,29 +221,27 @@ const DEFAULT_VISUAL_PROFILE = {
   hybridGlow: 0.18,
   zenGlow: 0.28,
   asciiFontSize: 14,
-  targetFps: 30,
-  cycleMs: 24000,
-  blendSec: 3.6,
+  targetFps: 28,
+  cycleMs: 18000,
+  blendSec: 3.0,
   beatSyncWaitQuiet: false,
   charset: FALLBACK_CHARSET,
-  colorMix: 0.5,
+  colorMix: 0.68,
   secondaryRGB: [180, 220, 255],
   analysisGain: 0.56,
   analysisEQ: { type: 'lowshelf', frequency: 120, Q: 0.8, gain: 3.5 },
   bandWeights: { bass: 0.54, mid: 0.32, high: 0.14 },
   kickMix: { sub: 0.78, mid: 0.22 },
-  kickSensitivity: 1.1,
-  beatFloor: 0.034,
+  kickSensitivity: 1.12,
+  beatFloor: 0.03,
   attack: 0.48,
   release: 0.14,
-  contrast: 1.15,
-  blackFloor: 0.12,
-  gamma: 0.88,
-  highlightKnee: 0.28,
-  react: [0.02, 0.08, 0.0, 0.04],
-  sparkleStrength: 0.45,
-  avoidMuddyRed: false,
-  remixModes: [0, 1],
+  contrast: 1.14,
+  blackFloor: 0.055,
+  gamma: 0.9,
+  highlightKnee: 0.24,
+  react: [0.02, 0.06, 0.0, 0.04],
+  sparkleStrength: 0.4,
   presets: [],
 };
 
@@ -262,12 +251,8 @@ export function getStationVisualProfile(slug) {
 }
 
 function isPresetSafe(preset, name) {
-  if (name && BLOCKED_PRESETS.has(name)) {
-    return false;
-  }
-  if (!preset || !Object.prototype.hasOwnProperty.call(preset, 'init_eqs_eel')) {
-    return false;
-  }
+  if (name && BLOCKED_PRESETS.has(name)) return false;
+  if (!preset || !Object.prototype.hasOwnProperty.call(preset, 'init_eqs_eel')) return false;
   const b = preset.baseVals || {};
   if (Number(b.invert || 0) >= 1) return false;
   if (Number(b.solarize || 0) >= 1) return false;
@@ -369,8 +354,8 @@ export function createVisualizer({
   let active = false;
   let configuredMode = 'auto'; // 'auto' | 'ascii' | 'hybrid' | 'fluid'
   let flowSpeed = 1.0;
-  let hybridGlowOverride = null; // null => use active station profile default
-  let asciiResolutionOverride = null; // null => use active station profile asciiFontSize (13-14.5px)
+  let hybridGlowOverride = null;
+  let asciiResolutionOverride = null;
   let asciiContours = false;
   let asciiEdgeText = '│░▒▓█▓▒░│';
   let titleCardEnabled = true;
@@ -383,10 +368,7 @@ export function createVisualizer({
   let lastCssGlow = -1;
   let lastFrameTimeMs = 0;
 
-  // Per-preset subtle GPU visual remixing vector: [mirrorMode, secondaryBias, flipY, sparkleStrength]
-  const activeRemix = new Float32Array([0, 0, 0, 0.45]);
-
-  // Web Audio references & zero-allocation rolling AGC + raw kick-onset beat detector
+  // Web Audio graph & zero-allocation rolling AGC + raw kick-onset beat detector
   let audioCtx = null;
   let analyser = null;
   let sourceNode = null;
@@ -398,7 +380,6 @@ export function createVisualizer({
   let midBinEnd = 24;
   let highBinEnd = 96;
 
-  // Rolling AGC envelopes (~3.5-4.5s window, unity-sum blend)
   let agcBassFloor = 0.04;
   let agcBassPeak = 0.45;
   let agcMidFloor = 0.03;
@@ -407,7 +388,6 @@ export function createVisualizer({
   let agcHighPeak = 0.3;
   const agcScratch = new Float32Array(9);
 
-  // Raw sub-bass/kick onset detector state (computed BEFORE AGC so BEAT never sticks at 0%)
   let prevKickRaw = 0;
   let shortKickAvg = 0.1;
   let kickPeakTrack = 0.08;
@@ -419,25 +399,39 @@ export function createVisualizer({
   let beatFlux = 0;
   let peaks = [];
 
-  // Butterchurn WASM state (capped 24-30 FPS, per-station Fisher-Yates full-deck shuffle)
+  // Butterchurn WASM lifecycle & monotonic preset-cycle state (zero setInterval)
   let bcModulePromise = null;
-  let bcFailed = false;
+  let bcInitPromise = null;
+  let bcInitAudioCtx = null;
+  let bcInitToken = 0;
   let bcViz = null;
   let bcBoundAudioCtx = null;
   let bcReady = false;
-  let bcInitToken = 0;
+  let bcContextLost = false;
+  let bcPermanentFallback = false;
+  let fallbackReason = '';
+  let initFailures = 0;
+  let consecutiveRenderErrors = 0;
+  let bcContextLostHandler = null;
+  let bcContextRestoredHandler = null;
+
   let presetMap = null;
   let safePresetNames = [];
+  const sessionBlacklist = new Set();
   const stationDecks = new Map();
   let currentPresetName = '';
-  let presetCycleTimer = null;
+  let currentDeckPos = 0;
+  let currentDeckSize = 0;
+
+  let presetLoading = false;
+  let queuedSwap = null; // { blendSec }
+  let pendingSwap = null; // { blendSec, deadlineMs, waitQuiet }
+  let nextSwapDueMs = 0;
   let lastPresetChangeMs = 0;
   let lastBcRenderMs = 0;
-  let pendingPresetSwap = null; // { blendSec, deadlineMs, waitQuiet }
-  let presetLoading = false;
 
-  // Live diagnostics state
-  let fpsSmooth = 30;
+  // Live diagnostics
+  let fpsSmooth = 28;
   let lastDiagEmitMs = 0;
 
   // Dimensions & styling
@@ -468,6 +462,10 @@ export function createVisualizer({
 
   function isNarrowOrTouch() {
     return viewW <= 768 || touchDevice;
+  }
+
+  function getCycleMs() {
+    return Math.max(8000, Number(activeProfile.cycleMs) || 18000);
   }
 
   function resolveEffectiveMode() {
@@ -508,9 +506,9 @@ export function createVisualizer({
       return Math.max(6, Math.min(32, asciiResolutionOverride));
     }
     if (isNarrowViewport()) {
-      return 13.5;
+      return 13;
     }
-    return Math.max(6, Math.min(32, Number(activeProfile.asciiFontSize) || 14));
+    return Math.max(6, Math.min(32, Number(activeProfile.asciiFontSize) || 13.5));
   }
 
   function getRawActiveCharset() {
@@ -518,17 +516,6 @@ export function createVisualizer({
       return userCustomCharset;
     }
     return activeProfile.charset || FALLBACK_CHARSET;
-  }
-
-  function rollPresetRemix() {
-    const modes = activeProfile.remixModes || [0, 1];
-    const mode = Math.random() < 0.6 ? 0 : modes[Math.floor(Math.random() * modes.length)];
-    const secBias = (Math.random() - 0.5) * 0.36;
-    const flipY = activeStationSlug === 'fuzz' || activeStationSlug === 'groove' ? (Math.random() < 0.35 ? 1 : 0) : 0;
-    activeRemix[0] = mode;
-    activeRemix[1] = secBias;
-    activeRemix[2] = flipY;
-    activeRemix[3] = Number(activeProfile.sparkleStrength) || 0.45;
   }
 
   function syncBodyModeClasses({ snapGlow = false } = {}) {
@@ -551,22 +538,33 @@ export function createVisualizer({
     }
   }
 
-  function resolveRendererModeTag() {
+  function isButterchurnActive() {
+    return Boolean(bcReady && bcViz && !bcContextLost && !bcPermanentFallback);
+  }
+
+  function resolveEngineTag() {
     if (!enabled) return 'off';
-    if (bcReady && bcViz && !bcFailed) {
-      return 'butterchurn-wasm';
-    }
-    if (bcFailed) {
-      return '2d-fallback';
-    }
-    return '2d-loading';
+    if (isButterchurnActive()) return 'butterchurn';
+    if (bcPermanentFallback || bcContextLost) return 'fallback';
+    return 'loading';
+  }
+
+  function computeNextSwapSec(nowMs) {
+    if (!isButterchurnActive()) return null;
+    if (presetLoading || pendingSwap) return 0;
+    if (nextSwapDueMs <= 0) return Math.ceil(getCycleMs() / 1000);
+    return Math.max(0, Math.ceil((nextSwapDueMs - nowMs) / 1000));
   }
 
   function buildRendererStateSnapshot() {
     const eff = resolveEffectiveMode();
     const activeDeck = stationDecks.get(activeStationSlug || 'default');
+    const deckSize = currentDeckSize || (activeDeck ? activeDeck.queue.length : (activeProfile.presets || []).length);
+    const engine = resolveEngineTag();
     return {
-      mode: resolveRendererModeTag(),
+      engine,
+      mode: engine === 'butterchurn' ? 'butterchurn-wasm' : engine === 'fallback' ? '2d-fallback' : engine === 'loading' ? '2d-loading' : 'off',
+      fallbackReason: engine === 'fallback' ? fallbackReason || 'Unknown WebGL/WASM failure' : '',
       asciiBackend: asciiRenderer.getBackend(),
       flowSpeed,
       effectiveMode: eff,
@@ -574,12 +572,17 @@ export function createVisualizer({
       stationSlug: activeStationSlug || 'default',
       profileLabel: activeProfile.label,
       profileMode: activeProfile.defaultMode,
-      targetFps: Number(activeProfile.targetFps) || 30,
+      targetFps: Number(activeProfile.targetFps) || 28,
+      cycleSec: Math.round(getCycleMs() / 1000),
+      blendSec: Number(activeProfile.blendSec) || 3.0,
       hybridGlow: resolveEffectiveHybridGlow(),
       zenGlow: resolveEffectiveZenGlow(),
       currentGlow,
       asciiFontSize: resolveEffectiveAsciiFontSize(),
-      poolSize: (activeDeck && activeDeck.queue.length) || (activeProfile.presets ? activeProfile.presets.length : 0),
+      poolSize: deckSize,
+      deckPos: currentDeckPos,
+      deckSize,
+      nextSwapSec: computeNextSwapSec(performance.now()),
       presetName: currentPresetName,
       fps: Math.round(fpsSmooth),
       asciiFilter: eff === 'ascii' || eff === 'hybrid',
@@ -605,16 +608,17 @@ export function createVisualizer({
   function computeVizDimensions() {
     const mobile = isNarrowOrTouch();
     const eff = resolveEffectiveMode();
-    const maxW = mobile ? 480 : eff === 'fluid' ? 960 : 768;
-    const maxH = mobile ? 640 : eff === 'fluid' ? 540 : 432;
+    // Lightweight internal render resolution on mobile keeps Butterchurn smooth at 24–30 FPS
+    const maxW = mobile ? 420 : eff === 'fluid' ? 960 : 768;
+    const maxH = mobile ? 540 : eff === 'fluid' ? 540 : 432;
     const scale = Math.min(1, maxW / Math.max(1, viewW), maxH / Math.max(1, viewH));
-    vizW = Math.max(256, Math.round(viewW * scale));
+    vizW = Math.max(224, Math.round(viewW * scale));
     vizH = Math.max(192, Math.round(viewH * scale));
   }
 
   function syncCanvasModeSize() {
     if (!canvasEl || !ctx) return;
-    if (bcViz && bcReady && !bcFailed) {
+    if (isButterchurnActive()) {
       if (canvasEl.width !== vizW || canvasEl.height !== vizH) {
         canvasEl.width = vizW;
         canvasEl.height = vizH;
@@ -623,7 +627,7 @@ export function createVisualizer({
       try {
         bcViz.setRendererSize(vizW, vizH);
       } catch (_) {
-        // Ignore resize error
+        // Ignore transient resize error
       }
     } else {
       const targetW = Math.max(1, Math.floor(viewW * Math.min(dpr, 1.25)));
@@ -698,37 +702,43 @@ export function createVisualizer({
     }
   }
 
-  // --- Per-Station Fisher-Yates Full-Deck Preset Shuffle & Butterchurn WASM Lifecycle ---
+  // --- Per-Station Fisher-Yates Full-Deck Shuffle (random start, 5-preset reshuffle guard) ---
 
   function getStationSafePool(slug) {
     if (!presetMap || safePresetNames.length === 0) return [];
     const profile = getStationVisualProfile(slug);
     const curated = (profile.presets || []).filter(
-      (name) => Object.prototype.hasOwnProperty.call(presetMap, name) && isPresetSafe(presetMap[name], name),
+      (name) =>
+        !sessionBlacklist.has(name) &&
+        Object.prototype.hasOwnProperty.call(presetMap, name) &&
+        isPresetSafe(presetMap[name], name),
     );
-    return curated.length >= 6 ? curated : safePresetNames;
+    if (curated.length >= 4) return curated;
+    return safePresetNames.filter((name) => !sessionBlacklist.has(name));
   }
 
   function buildShuffledDeck(pool, lastPlayed) {
-    const shuffled = shuffleArray(pool);
-    if (shuffled.length > 1 && Array.isArray(lastPlayed) && lastPlayed.length > 0) {
-      const guardTail = new Set(lastPlayed.slice(-RESHUFFLE_TAIL_GUARD));
-      if (guardTail.has(shuffled[0])) {
-        const eligible = [];
-        for (let i = 1; i < shuffled.length; i++) {
-          if (!guardTail.has(shuffled[i])) {
-            eligible.push(i);
-          }
-        }
-        if (eligible.length > 0) {
-          const swapIdx = eligible[Math.floor(Math.random() * eligible.length)];
-          const tmp = shuffled[0];
-          shuffled[0] = shuffled[swapIdx];
-          shuffled[swapIdx] = tmp;
-        }
+    if (pool.length <= 1) return pool.slice();
+    const recent = new Set(Array.isArray(lastPlayed) ? lastPlayed.slice(-RESHUFFLE_TAIL_GUARD) : []);
+    if (recent.size === 0 || pool.length <= recent.size + 1) {
+      const shuffled = shuffleArray(pool);
+      // At minimum avoid immediate repeat of the most recently played preset
+      const last = Array.isArray(lastPlayed) && lastPlayed.length > 0 ? lastPlayed[lastPlayed.length - 1] : '';
+      if (last && shuffled[0] === last && shuffled.length > 1) {
+        const swapIdx = 1 + Math.floor(Math.random() * (shuffled.length - 1));
+        const tmp = shuffled[0];
+        shuffled[0] = shuffled[swapIdx];
+        shuffled[swapIdx] = tmp;
       }
+      return shuffled;
     }
-    return shuffled;
+
+    // Guarantee none of the last 5 played presets appear in the opening 5 slots after reshuffle
+    const fresh = shuffleArray(pool.filter((name) => !recent.has(name)));
+    const guardHeadCount = Math.min(RESHUFFLE_TAIL_GUARD, fresh.length);
+    const head = fresh.slice(0, guardHeadCount);
+    const tail = shuffleArray(fresh.slice(guardHeadCount).concat(pool.filter((name) => recent.has(name))));
+    return head.concat(tail);
   }
 
   function getStationDeck(slug) {
@@ -755,43 +765,52 @@ export function createVisualizer({
     }
   }
 
-  function stopPresetCycle() {
-    pendingPresetSwap = null;
-    if (presetCycleTimer !== null) {
-      window.clearInterval(presetCycleTimer);
-      presetCycleTimer = null;
+  // --- Butterchurn WASM Lifecycle & Context-Loss Recovery ---
+
+  function detachContextListeners(viz) {
+    if (!viz || !viz.internalCanvas) return;
+    if (bcContextLostHandler) {
+      viz.internalCanvas.removeEventListener('webglcontextlost', bcContextLostHandler, false);
+      bcContextLostHandler = null;
+    }
+    if (bcContextRestoredHandler) {
+      viz.internalCanvas.removeEventListener('webglcontextrestored', bcContextRestoredHandler, false);
+      bcContextRestoredHandler = null;
     }
   }
 
-  function scheduleBeatSyncedPresetSwap(blendSec) {
-    if (!bcReady || !bcViz || bcFailed) return;
-    const b = typeof blendSec === 'number' && Number.isFinite(blendSec) ? blendSec : activeProfile.blendSec || 3.6;
-    pendingPresetSwap = {
-      blendSec: b,
-      deadlineMs: performance.now() + BEAT_SYNC_WINDOW_MS,
-      waitQuiet: Boolean(activeProfile.beatSyncWaitQuiet),
-    };
-  }
-
-  function restartPresetCycle() {
-    stopPresetCycle();
-    if (!bcReady || !bcViz || bcFailed) return;
-    const cycleMs = Math.max(12000, Number(activeProfile.cycleMs) || 24000);
-    presetCycleTimer = window.setInterval(() => {
-      if (enabled && active && !document.hidden && bcReady && bcViz) {
-        scheduleBeatSyncedPresetSwap(activeProfile.blendSec || 3.6);
-      }
-    }, cycleMs);
-  }
-
-  function teardownButterchurn() {
+  function teardownButterchurn({ preserveFallback = false } = {}) {
     bcInitToken += 1;
-    stopPresetCycle();
-    bcViz = null;
+    bcInitPromise = null;
+    bcInitAudioCtx = null;
+    pendingSwap = null;
+    queuedSwap = null;
+    nextSwapDueMs = 0;
+
+    if (bcViz) {
+      detachContextListeners(bcViz);
+      try {
+        if (typeof bcViz.loseGLContext === 'function') {
+          bcViz.loseGLContext();
+        }
+      } catch (_) {
+        // Ignore cleanup errors on already-lost contexts
+      }
+      bcViz = null;
+    }
+
     bcBoundAudioCtx = null;
     bcReady = false;
+    bcContextLost = false;
     presetLoading = false;
     currentPresetName = '';
+    currentDeckPos = 0;
+    currentDeckSize = 0;
+    consecutiveRenderErrors = 0;
+    if (!preserveFallback) {
+      bcPermanentFallback = false;
+      fallbackReason = '';
+    }
     syncCanvasModeSize();
     notifyRendererState();
   }
@@ -818,10 +837,17 @@ export function createVisualizer({
   }
 
   async function loadNextPreset(blendTime) {
-    if (!bcViz || !presetMap || presetLoading) return false;
+    if (!bcViz || !presetMap || bcContextLost) return false;
+    if (presetLoading) {
+      const b = typeof blendTime === 'number' && Number.isFinite(blendTime) ? blendTime : activeProfile.blendSec || 3.0;
+      queuedSwap = { blendSec: b };
+      return false;
+    }
+
     const slug = activeStationSlug;
     const pool = getStationSafePool(slug);
     if (pool.length === 0) return false;
+
     const deck = getStationDeck(slug);
     if (deck.queue.length === 0 || deck.index >= deck.queue.length) {
       deck.queue = buildShuffledDeck(pool, deck.lastPlayed);
@@ -830,106 +856,187 @@ export function createVisualizer({
     if (deck.queue.length === 0) return false;
 
     presetLoading = true;
-    const blend = typeof blendTime === 'number' && Number.isFinite(blendTime) ? blendTime : activeProfile.blendSec || 3.6;
+    const blend = typeof blendTime === 'number' && Number.isFinite(blendTime) ? Math.max(0, blendTime) : activeProfile.blendSec || 3.0;
     const token = bcInitToken;
+    const maxTries = Math.max(8, deck.queue.length);
+
     try {
-      for (let tries = 0; tries < 8; tries++) {
+      for (let tries = 0; tries < maxTries; tries++) {
+        if (token !== bcInitToken || !bcViz || bcContextLost) return false;
         if (deck.index >= deck.queue.length) {
-          deck.queue = buildShuffledDeck(pool, deck.lastPlayed);
+          const freshPool = getStationSafePool(slug);
+          if (freshPool.length === 0) return false;
+          deck.queue = buildShuffledDeck(freshPool, deck.lastPlayed);
           deck.index = 0;
         }
-        const name = deck.queue[deck.index];
+        const pos = deck.index;
+        const name = deck.queue[pos];
         deck.index += 1;
-        if (deck.queue.length > 1 && name === currentPresetName && tries < 5) {
+
+        if (sessionBlacklist.has(name)) continue;
+        if (deck.queue.length > 1 && name === currentPresetName && tries < deck.queue.length) {
           continue;
         }
         const preset = presetMap[name];
         if (!isPresetSafe(preset, name)) {
+          sessionBlacklist.add(name);
           continue;
         }
+
         try {
           await bcViz.loadPreset(preset, blend);
-          if (token !== bcInitToken) return false;
+          if (token !== bcInitToken || !bcViz) return false;
           currentPresetName = name;
+          currentDeckPos = pos + 1;
+          currentDeckSize = deck.queue.length;
           recordStationPlayed(slug, name);
-          rollPresetRemix();
-          lastPresetChangeMs = performance.now();
+          const now = performance.now();
+          lastPresetChangeMs = now;
+          nextSwapDueMs = now + getCycleMs();
+          pendingSwap = null;
           notifyRendererState();
           return true;
-        } catch (_) {
-          // Try another preset if one fails WASM compilation
+        } catch (err) {
+          sessionBlacklist.add(name);
+          if (typeof console !== 'undefined' && console.warn) {
+            console.warn('[visualizer] Blacklisting preset after loadPreset failure:', name, err && err.message ? err.message : err);
+          }
         }
       }
       return false;
     } finally {
       presetLoading = false;
+      if (queuedSwap && token === bcInitToken && bcViz && bcReady && !bcContextLost) {
+        const next = queuedSwap;
+        queuedSwap = null;
+        loadNextPreset(next.blendSec);
+      }
     }
   }
 
-  async function ensureButterchurn() {
-    if (!enabled || bcFailed || !audioCtx || !canvasEl) return;
-    if (bcViz && bcBoundAudioCtx === audioCtx) return;
+  function reinitButterchurn() {
+    if (!enabled || !audioCtx || bcPermanentFallback) return;
+    teardownButterchurn();
+    ensureButterchurn();
+  }
+
+  function ensureButterchurn() {
+    if (!enabled || bcPermanentFallback || !audioCtx || !canvasEl) return null;
+    if (bcViz && bcBoundAudioCtx === audioCtx && !bcContextLost) return null;
+    // Single-flight guard: never tear down an in-progress init for the same AudioContext
+    if (bcInitPromise && bcInitAudioCtx === audioCtx) {
+      return bcInitPromise;
+    }
 
     teardownButterchurn();
     const token = bcInitToken;
+    const targetCtx = audioCtx;
+    bcInitAudioCtx = targetCtx;
 
-    try {
-      if (typeof WebAssembly !== 'object') {
-        throw new Error('WebAssembly unsupported');
+    bcInitPromise = (async () => {
+      try {
+        if (typeof WebAssembly !== 'object') {
+          throw new Error('WebAssembly unsupported');
+        }
+        const { isSupported, butterchurn, presets } = await loadButterchurnModules();
+        if (token !== bcInitToken || !enabled || audioCtx !== targetCtx) return;
+
+        if (!isSupported()) {
+          throw new Error('WebGL2/WebAudio unsupported');
+        }
+
+        presetMap = presets;
+        safePresetNames = Object.keys(presets).filter((k) => isPresetSafe(presets[k], k));
+        if (safePresetNames.length === 0) {
+          throw new Error('No safe WASM presets in bundle');
+        }
+        getStationDeck(activeStationSlug);
+
+        computeVizDimensions();
+        canvasEl.width = vizW;
+        canvasEl.height = vizH;
+        if (ctx) ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+        const mobile = isNarrowOrTouch();
+        const viz = butterchurn.createVisualizer(targetCtx, canvasEl, {
+          width: vizW,
+          height: vizH,
+          meshWidth: mobile ? 32 : 48,
+          meshHeight: mobile ? 24 : 36,
+          pixelRatio: 1,
+          onlyUseWASM: true,
+        });
+
+        if (!viz || !viz.gl) {
+          throw new Error('Butterchurn WebGL2 context creation failed');
+        }
+
+        const tapNode = analysisNode || sourceNode || analyser;
+        if (tapNode) {
+          viz.connectAudio(tapNode);
+        }
+
+        if (viz.internalCanvas && typeof viz.internalCanvas.addEventListener === 'function') {
+          bcContextLostHandler = (ev) => {
+            if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+            if (viz !== bcViz) return;
+            bcContextLost = true;
+            fallbackReason = 'WebGL2 context lost (awaiting restore)';
+            notifyRendererState();
+          };
+          bcContextRestoredHandler = () => {
+            if (viz !== bcViz) return;
+            bcContextLost = false;
+            fallbackReason = '';
+            reinitButterchurn();
+          };
+          viz.internalCanvas.addEventListener('webglcontextlost', bcContextLostHandler, false);
+          viz.internalCanvas.addEventListener('webglcontextrestored', bcContextRestoredHandler, false);
+        }
+
+        bcViz = viz;
+        bcBoundAudioCtx = targetCtx;
+        bcContextLost = false;
+        consecutiveRenderErrors = 0;
+
+        const loaded = await loadNextPreset(0.0);
+        if (token !== bcInitToken || !enabled || bcViz !== viz) return;
+        if (!loaded) {
+          throw new Error('Failed to load initial WASM preset');
+        }
+
+        bcReady = true;
+        initFailures = 0;
+        fallbackReason = '';
+        lastBcRenderMs = 0;
+        nextSwapDueMs = performance.now() + getCycleMs();
+        syncCanvasModeSize();
+        notifyRendererState();
+      } catch (err) {
+        if (token !== bcInitToken) return;
+        const msg = err && err.message ? err.message : String(err);
+        initFailures += 1;
+        fallbackReason = msg;
+        if (
+          msg === 'WebAssembly unsupported' ||
+          msg === 'WebGL2/WebAudio unsupported' ||
+          initFailures > MAX_INIT_RETRIES
+        ) {
+          bcPermanentFallback = true;
+        }
+        teardownButterchurn({ preserveFallback: true });
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn('[visualizer] Butterchurn init failed:', msg);
+        }
+      } finally {
+        if (token === bcInitToken) {
+          bcInitPromise = null;
+          bcInitAudioCtx = null;
+        }
       }
-      const { isSupported, butterchurn, presets } = await loadButterchurnModules();
-      if (token !== bcInitToken || !enabled || !audioCtx) return;
+    })();
 
-      if (!isSupported()) {
-        throw new Error('WebGL2/WebAudio unsupported');
-      }
-
-      presetMap = presets;
-      safePresetNames = Object.keys(presets).filter((k) => isPresetSafe(presets[k], k));
-      if (safePresetNames.length === 0) {
-        throw new Error('No safe WASM-compatible presets available');
-      }
-      getStationDeck(activeStationSlug);
-
-      computeVizDimensions();
-      canvasEl.width = vizW;
-      canvasEl.height = vizH;
-      if (ctx) ctx.setTransform(1, 0, 0, 1, 0, 0);
-
-      const viz = butterchurn.createVisualizer(audioCtx, canvasEl, {
-        width: vizW,
-        height: vizH,
-        pixelRatio: 1,
-        onlyUseWASM: true,
-      });
-
-      const tapNode = analysisNode || sourceNode || analyser;
-      if (tapNode) {
-        viz.connectAudio(tapNode);
-      }
-
-      bcViz = viz;
-      bcBoundAudioCtx = audioCtx;
-
-      const loaded = await loadNextPreset(0.0);
-      if (token !== bcInitToken || !enabled) return;
-      if (!loaded) {
-        throw new Error('Failed to load initial WASM preset');
-      }
-
-      bcReady = true;
-      lastBcRenderMs = 0;
-      syncCanvasModeSize();
-      notifyRendererState();
-      restartPresetCycle();
-    } catch (err) {
-      if (token !== bcInitToken) return;
-      bcFailed = true;
-      teardownButterchurn();
-      if (typeof console !== 'undefined' && console.warn) {
-        console.warn('[visualizer] Butterchurn WASM unavailable, using 2D fallback:', err && err.message ? err.message : err);
-      }
-    }
+    return bcInitPromise;
   }
 
   // --- Zero-Allocation Rolling AGC + Raw Kick-Onset Beat Detector ---
@@ -1040,7 +1147,7 @@ export function createVisualizer({
 
     const km = activeProfile.kickMix || DEFAULT_VISUAL_PROFILE.kickMix;
     const kickSens = Number(activeProfile.kickSensitivity) || 1.1;
-    const beatFloor = Number(activeProfile.beatFloor) || 0.034;
+    const beatFloor = Number(activeProfile.beatFloor) || 0.03;
     const kickRaw = km.sub * rawSubBass + km.mid * rawMid;
     const onset = Math.max(0, kickRaw - prevKickRaw);
     prevKickRaw = kickRaw;
@@ -1048,7 +1155,7 @@ export function createVisualizer({
     const shortAlpha = 1 - Math.exp(-dt / 0.34);
     shortKickAvg += (kickRaw - shortKickAvg) * shortAlpha;
     const deltaAboveAvg = Math.max(0, kickRaw - shortKickAvg * 1.03);
-    const rawFlux = (onset * 1.6 + deltaAboveAvg * 2.0) * kickSens;
+    const rawFlux = (onset * 1.65 + deltaAboveAvg * 2.05) * kickSens;
 
     const peakAlpha = rawFlux > kickPeakTrack ? 1 - Math.exp(-dt / 0.08) : 1 - Math.exp(-dt / 2.2);
     kickPeakTrack = Math.max(beatFloor, kickPeakTrack + (rawFlux - kickPeakTrack) * peakAlpha);
@@ -1081,13 +1188,13 @@ export function createVisualizer({
     sEnergy = Math.max(0, Math.min(1, w.bass * sBass + w.mid * sMid + w.high * sHigh));
 
     const beatAtk = 1 - Math.pow(1 - 0.78, frames60);
-    const beatRel = 1 - Math.pow(1 - 0.15, frames60);
+    const beatRel = 1 - Math.pow(1 - 0.16, frames60);
     beatFlux += (normBeat > beatFlux ? beatAtk : beatRel) * (normBeat - beatFlux);
 
     return true;
   }
 
-  // --- Lightweight 2D Canvas Fallback (only while Butterchurn WASM is loading or unsupported) ---
+  // --- Emergency 2D Fallback (ONLY if browser genuinely lacks WebGL2/WASM) ---
 
   function drawFallback2D(hasSignal) {
     if (!ctx || !canvasEl) return;
@@ -1143,7 +1250,7 @@ export function createVisualizer({
     ctx.globalAlpha = 1;
   }
 
-  // --- Desktop In-Visualization Giant ASCII Track Banner (silky smoothstep fade-in/out) ---
+  // --- Desktop In-Visualization Giant ASCII Track Banner ---
 
   function getBannerAlpha() {
     if (!titleCardEnabled || !bannerStartMs || (!bannerPrimary && !bannerSecondary)) return 0;
@@ -1178,9 +1285,7 @@ export function createVisualizer({
     if (bannerSecondary) {
       lines.push(...wrapBannerText(bannerSecondary.toUpperCase(), maxCharsPerLine).slice(0, 1));
     }
-    if (lines.length === 0) {
-      return '';
-    }
+    if (lines.length === 0) return '';
 
     const logicalH = rows * aspect;
     const maxWidth = cols * 0.86;
@@ -1250,9 +1355,9 @@ export function createVisualizer({
     const bannerAlpha = !isNarrowViewport() ? getBannerAlpha() : 0;
     const bKey = bannerAlpha > 0.005 ? ensureBannerCanvas(cols, rows, metrics.charW, metrics.cellH) : '';
 
-    const audioDensityLift = sEnergy * 0.14 + beatFlux * 0.22;
-    const effectiveContrast = (activeProfile.contrast || 1.15) * (1 + audioDensityLift);
-    const contourGain = 3.1 + sEnergy * 1.1 + beatFlux * 1.4;
+    const audioDensityLift = sEnergy * 0.1 + beatFlux * 0.16;
+    const effectiveContrast = (activeProfile.contrast || 1.14) * (1 + audioDensityLift);
+    const contourGain = 3.0 + sEnergy * 1.0 + beatFlux * 1.2;
 
     asciiRenderer.render({
       sourceCanvas,
@@ -1267,12 +1372,11 @@ export function createVisualizer({
       themeRGB,
       secondaryRGB: activeProfile.secondaryRGB || DEFAULT_VISUAL_PROFILE.secondaryRGB,
       backdropAlpha,
-      colorMix: activeProfile.colorMix ?? 0.5,
-      blackFloor: activeProfile.blackFloor || 0.12,
+      colorMix: activeProfile.colorMix ?? 0.68,
+      blackFloor: activeProfile.blackFloor ?? 0.055,
       contrast: effectiveContrast,
-      gamma: activeProfile.gamma || 0.88,
-      highlightKnee: activeProfile.highlightKnee || 0.28,
-      avoidMuddyRed: Boolean(activeProfile.avoidMuddyRed),
+      gamma: activeProfile.gamma || 0.9,
+      highlightKnee: activeProfile.highlightKnee || 0.24,
       contours: asciiContours,
       contourGain,
       bass: sBass,
@@ -1281,49 +1385,116 @@ export function createVisualizer({
       beat: beatFlux,
       energy: sEnergy,
       react: activeProfile.react || DEFAULT_VISUAL_PROFILE.react,
-      remix: activeRemix,
+      sparkleStrength: Number(activeProfile.sparkleStrength) || 0.4,
       bannerCanvas: bKey ? bannerCanvas : null,
       bannerKey: bKey,
       bannerAlpha,
     });
   }
 
-  // --- Main Render Loop ---
+  // --- Monotonic Auto-Cycle Driver & Main Render Loop ---
 
   const diagPayload = {
-    fps: 30,
+    engine: 'loading',
+    fallbackReason: '',
+    presetName: '',
+    deckPos: 0,
+    deckSize: 0,
+    nextSwapSec: null,
+    fps: 28,
     bass: 0,
     mid: 0,
     high: 0,
     beat: 0,
     energy: 0,
-    mode: 'butterchurn-wasm',
     asciiBackend: asciiRenderer.getBackend(),
   };
 
   function emitDiagnostics(nowMs) {
-    if (!onDiagnostics || nowMs - lastDiagEmitMs < 66) return;
+    if (!onDiagnostics || nowMs - lastDiagEmitMs < 80) return;
     lastDiagEmitMs = nowMs;
+    const engine = resolveEngineTag();
+    diagPayload.engine = engine;
+    diagPayload.fallbackReason = engine === 'fallback' ? fallbackReason : '';
+    diagPayload.presetName = currentPresetName;
+    diagPayload.deckPos = currentDeckPos;
+    diagPayload.deckSize = currentDeckSize;
+    diagPayload.nextSwapSec = computeNextSwapSec(nowMs);
     diagPayload.fps = Math.round(fpsSmooth);
     diagPayload.bass = sBass;
     diagPayload.mid = sMid;
     diagPayload.high = sHigh;
     diagPayload.beat = beatFlux;
     diagPayload.energy = sEnergy;
-    diagPayload.mode = resolveRendererModeTag();
     diagPayload.asciiBackend = asciiRenderer.getBackend();
     onDiagnostics(diagPayload);
   }
 
-  function maybeTriggerPendingBeatSyncedPreset(nowMs) {
-    if (!pendingPresetSwap || presetLoading || !bcReady || !bcViz) return;
-    const { blendSec, deadlineMs, waitQuiet } = pendingPresetSwap;
-    const beatHit = !waitQuiet && beatFlux >= 0.36;
-    const quietMoment = waitQuiet && beatFlux < 0.14 && sEnergy < 0.5;
-    const expired = nowMs >= deadlineMs;
-    if (beatHit || quietMoment || expired) {
-      pendingPresetSwap = null;
-      loadNextPreset(blendSec);
+  function tickMonotonicPresetCycle(nowMs) {
+    if (!isButterchurnActive() || presetLoading) return;
+    const cycleMs = getCycleMs();
+    if (nextSwapDueMs <= 0) {
+      nextSwapDueMs = nowMs + cycleMs;
+    }
+
+    if (!pendingSwap && nowMs >= nextSwapDueMs) {
+      pendingSwap = {
+        blendSec: Number(activeProfile.blendSec) || 3.0,
+        deadlineMs: nowMs + BEAT_SYNC_HARD_TIMEOUT_MS,
+        waitQuiet: Boolean(activeProfile.beatSyncWaitQuiet),
+      };
+    }
+
+    if (pendingSwap) {
+      const beatHit = !pendingSwap.waitQuiet && beatFlux >= 0.34;
+      const quietHit = pendingSwap.waitQuiet && beatFlux < 0.14 && sEnergy < 0.5;
+      const timedOut = nowMs >= pendingSwap.deadlineMs;
+      if (beatHit || quietHit || timedOut) {
+        const blendSec = pendingSwap.blendSec;
+        pendingSwap = null;
+        nextSwapDueMs = nowMs + cycleMs;
+        loadNextPreset(blendSec);
+      }
+    }
+  }
+
+  function handleButterchurnRenderError(err) {
+    if (bcViz && bcViz.gl && typeof bcViz.gl.isContextLost === 'function' && bcViz.gl.isContextLost()) {
+      bcContextLost = true;
+      fallbackReason = 'WebGL2 context lost (recovering...)';
+      notifyRendererState();
+      reinitButterchurn();
+      return;
+    }
+
+    const failedPreset = currentPresetName;
+    if (failedPreset) {
+      sessionBlacklist.add(failedPreset);
+    }
+    consecutiveRenderErrors += 1;
+
+    if (typeof console !== 'undefined' && console.warn) {
+      console.warn(
+        '[visualizer] Preset render error, blacklisting and advancing:',
+        failedPreset || '(unknown)',
+        err && err.message ? err.message : err,
+      );
+    }
+
+    if (consecutiveRenderErrors <= MAX_CONSECUTIVE_RENDER_ERRORS) {
+      // Load next preset with blend=0.0 so the crashing preset is flushed from prevPreset immediately
+      pendingSwap = null;
+      nextSwapDueMs = performance.now() + getCycleMs();
+      loadNextPreset(0.0);
+    } else {
+      fallbackReason = `Repeated render errors (${err && err.message ? err.message : 'WebGL/WASM'})`;
+      if (initFailures < MAX_INIT_RETRIES) {
+        initFailures += 1;
+        reinitButterchurn();
+      } else {
+        bcPermanentFallback = true;
+        teardownButterchurn({ preserveFallback: true });
+      }
     }
   }
 
@@ -1331,6 +1502,7 @@ export function createVisualizer({
     if (!enabled || !active || document.hidden || !ctx) {
       rafId = null;
       lastFrameTimeMs = 0;
+      lastBcRenderMs = 0;
       return;
     }
 
@@ -1350,27 +1522,28 @@ export function createVisualizer({
     const hasSignal = updateAudioBands(dtSec);
     const eff = resolveEffectiveMode();
 
-    if (bcViz && bcReady && !bcFailed) {
-      maybeTriggerPendingBeatSyncedPreset(nowMs);
-      const baseFps = Number(activeProfile.targetFps) || 30;
+    if (isButterchurnActive()) {
+      tickMonotonicPresetCycle(nowMs);
+      const baseFps = Number(activeProfile.targetFps) || 28;
       const targetFps = Math.max(15, Math.min(45, baseFps * flowSpeed));
       const minFrameMs = 1000 / targetFps;
       const elapsedBc = nowMs - lastBcRenderMs;
       if (lastBcRenderMs === 0 || elapsedBc >= minFrameMs - 1.5) {
-        const bcDt = lastBcRenderMs > 0 ? Math.min(0.25, Math.max(0.01, elapsedBc / 1000)) : 1 / targetFps;
-        if (lastBcRenderMs > 0) {
-          fpsSmooth += 0.18 * (1 / bcDt - fpsSmooth);
+        const bcDt = lastBcRenderMs > 0 ? Math.min(0.12, Math.max(1 / 60, elapsedBc / 1000)) : 1 / targetFps;
+        if (lastBcRenderMs > 0 && elapsedBc > 4 && elapsedBc < 500) {
+          fpsSmooth += 0.18 * (1000 / elapsedBc - fpsSmooth);
         }
         lastBcRenderMs = nowMs;
+        let renderedOk = false;
         try {
           ctx.setTransform(1, 0, 0, 1, 0, 0);
-          bcViz.render();
-        } catch (_) {
-          bcFailed = true;
-          teardownButterchurn();
-          drawFallback2D(hasSignal);
+          bcViz.render({ elapsedTime: bcDt });
+          renderedOk = true;
+          consecutiveRenderErrors = 0;
+        } catch (err) {
+          handleButterchurnRenderError(err);
         }
-        if (eff === 'ascii' || eff === 'hybrid') {
+        if (renderedOk && (eff === 'ascii' || eff === 'hybrid')) {
           renderAsciiLayer(eff, bcDt, canvasEl);
         }
       }
@@ -1388,14 +1561,45 @@ export function createVisualizer({
     rafId = window.requestAnimationFrame(drawFrame);
   }
 
+  function handleVisibilityChange() {
+    if (document.hidden) {
+      pendingSwap = null;
+      lastFrameTimeMs = 0;
+      lastBcRenderMs = 0;
+    } else {
+      const now = performance.now();
+      lastFrameTimeMs = 0;
+      lastBcRenderMs = 0;
+      if (isButterchurnActive()) {
+        if (bcViz.gl && typeof bcViz.gl.isContextLost === 'function' && bcViz.gl.isContextLost()) {
+          bcContextLost = true;
+          reinitButterchurn();
+        } else {
+          const cycleMs = getCycleMs();
+          if (nextSwapDueMs <= now) {
+            // Smoothly trigger a fresh preset shortly after waking from background/sleep
+            nextSwapDueMs = now + Math.min(2000, cycleMs);
+          } else if (nextSwapDueMs - now > cycleMs) {
+            nextSwapDueMs = now + cycleMs;
+          }
+        }
+      } else if (enabled && active && audioCtx && !bcPermanentFallback) {
+        ensureButterchurn();
+      }
+    }
+    syncLoop();
+  }
+
   function syncLoop() {
     syncBodyModeClasses();
     if (enabled && active && !document.hidden) {
-      if (audioCtx && !bcViz && !bcFailed) {
+      if (audioCtx && !bcViz && !bcPermanentFallback) {
         ensureButterchurn();
       }
       if (rafId === null) {
         refreshColors();
+        lastFrameTimeMs = 0;
+        lastBcRenderMs = 0;
         rafId = window.requestAnimationFrame(drawFrame);
       }
     } else {
@@ -1403,6 +1607,8 @@ export function createVisualizer({
         window.cancelAnimationFrame(rafId);
         rafId = null;
       }
+      lastFrameTimeMs = 0;
+      lastBcRenderMs = 0;
       clearVisuals();
     }
   }
@@ -1471,7 +1677,7 @@ export function createVisualizer({
   }
 
   window.addEventListener('resize', resize);
-  document.addEventListener('visibilitychange', syncLoop);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
   resize();
 
   return {
@@ -1508,10 +1714,10 @@ export function createVisualizer({
       renderEdgeOverlays();
 
       if (!enabled) {
-        if (bcViz || bcReady || bcModulePromise) {
+        if (bcViz || bcReady || bcInitPromise) {
           teardownButterchurn();
         }
-      } else if (audioCtx && !bcViz && !bcFailed) {
+      } else if (audioCtx && !bcViz && !bcPermanentFallback) {
         lastBcRenderMs = 0;
         ensureButterchurn();
       }
@@ -1525,7 +1731,6 @@ export function createVisualizer({
       const changed = nextSlug !== activeStationSlug;
       activeStationSlug = nextSlug;
       activeProfile = getStationVisualProfile(nextSlug);
-      rollPresetRemix();
 
       const prevEff = lastAppliedBodyMode;
       syncBodyModeClasses({ snapGlow: true });
@@ -1537,34 +1742,43 @@ export function createVisualizer({
       renderEdgeOverlays();
 
       if (changed && presetMap) {
-        pendingPresetSwap = null;
+        pendingSwap = null;
+        nextSwapDueMs = performance.now() + getCycleMs();
         getStationDeck(nextSlug);
-        if (blend && bcReady && bcViz && !bcFailed) {
-          loadNextPreset(activeProfile.blendSec || 3.6);
+        if (blend && isButterchurnActive()) {
+          loadNextPreset(activeProfile.blendSec || 3.0);
         }
-        restartPresetCycle();
       }
       notifyRendererState();
     },
 
     onTrackChange() {
-      if (!enabled || !active || document.hidden || !bcReady || !bcViz || bcFailed) return;
+      if (!enabled || !active || document.hidden || !isButterchurnActive()) return;
       const now = performance.now();
       if (lastPresetChangeMs > 0 && now - lastPresetChangeMs < TRACK_CHANGE_COOLDOWN_MS) {
         return;
       }
-      // Gentle, musical preset crossfade on track change (3.6s–7.5s)
-      const trackBlend = Math.max(3.6, Math.min((activeProfile.blendSec || 3.6) * 1.25, 7.5));
-      scheduleBeatSyncedPresetSwap(trackBlend);
-      restartPresetCycle();
+      const trackBlend = Math.max(2.0, Math.min((activeProfile.blendSec || 3.5) * 1.15, 5.5));
+      pendingSwap = {
+        blendSec: trackBlend,
+        deadlineMs: now + BEAT_SYNC_HARD_TIMEOUT_MS,
+        waitQuiet: false,
+      };
+      nextSwapDueMs = now + getCycleMs();
     },
 
     setEnabled(val) {
       enabled = Boolean(val);
       if (!enabled) {
         teardownButterchurn();
-      } else if (audioCtx && !bcViz && !bcFailed) {
-        ensureButterchurn();
+      } else {
+        // Re-enabling gives Butterchurn a clean slate if a transient failure occurred earlier
+        bcPermanentFallback = false;
+        initFailures = 0;
+        fallbackReason = '';
+        if (audioCtx && !bcViz) {
+          ensureButterchurn();
+        }
       }
       syncBodyModeClasses();
       renderEdgeOverlays();
@@ -1593,7 +1807,7 @@ export function createVisualizer({
 
       if (!audioCtx) {
         teardownButterchurn();
-      } else if (ctxChanged && enabled && !bcFailed) {
+      } else if (ctxChanged && enabled && !bcPermanentFallback) {
         ensureButterchurn();
       }
 
@@ -1610,11 +1824,11 @@ export function createVisualizer({
     announceTrack,
 
     nextPreset(blendOverride) {
-      if (bcViz && bcReady && !bcFailed) {
-        pendingPresetSwap = null;
-        const b = typeof blendOverride === 'number' ? blendOverride : Math.min(activeProfile.blendSec || 2.8, 3.2);
+      if (isButterchurnActive()) {
+        pendingSwap = null;
+        nextSwapDueMs = performance.now() + getCycleMs();
+        const b = typeof blendOverride === 'number' ? blendOverride : Math.min(activeProfile.blendSec || 2.5, 2.5);
         loadNextPreset(b);
-        restartPresetCycle();
       }
     },
 

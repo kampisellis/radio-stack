@@ -59,6 +59,7 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
   const edgeTextInput = document.getElementById('dev-edge-text');
 
   // Live diagnostics meters (strict CSP: native <progress> elements, zero inline style)
+  const nextCountdownEl = document.getElementById('dev-next-countdown');
   const asciiTagEl = document.getElementById('dev-ascii-tag');
   const fpsReadoutEl = document.getElementById('dev-fps-readout');
   const meterBass = document.getElementById('dev-meter-bass');
@@ -359,6 +360,15 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
     },
     updateDiagnostics(diag) {
       if (!menu || menu.hidden || !diag) return;
+      if (nextCountdownEl) {
+        if (diag.engine === 'butterchurn' && typeof diag.nextSwapSec === 'number') {
+          nextCountdownEl.textContent = `NEXT: ${diag.nextSwapSec}s`;
+        } else if (diag.engine === 'fallback') {
+          nextCountdownEl.textContent = 'NEXT: FALLBACK';
+        } else {
+          nextCountdownEl.textContent = 'NEXT: --s';
+        }
+      }
       if (asciiTagEl) {
         asciiTagEl.textContent = diag.asciiBackend === 'webgl2-gpu-ascii' ? 'GPU ASCII' : '2D ASCII';
       }
@@ -382,7 +392,8 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
       lastRendererInfo = info || null;
       if (!rendererStatusEl || !info) return;
       const {
-        mode,
+        engine,
+        fallbackReason,
         asciiBackend,
         effectiveMode,
         configuredMode,
@@ -391,30 +402,37 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
         hybridGlow,
         zenGlow,
         asciiFontSize,
+        deckPos,
+        deckSize,
         poolSize,
+        nextSwapSec,
         presetName,
       } = info;
-      const asciiTag = asciiBackend === 'webgl2-gpu-ascii' ? ' + GPU-ASCII' : '';
+      const asciiTag = asciiBackend === 'webgl2-gpu-ascii' ? ' + GPU-ASCII' : ' + 2D-ASCII';
       const engineLabel =
-        mode === 'butterchurn-wasm'
-          ? `Butterchurn WASM (${targetFps || 30}fps${asciiTag})`
-          : mode === '2d-fallback'
-            ? '2D Fallback'
-            : mode === '2d-loading'
-              ? 'Loading WASM...'
-              : 'OFF';
+        engine === 'butterchurn'
+          ? `ENGINE: butterchurn (${targetFps || 28}fps${asciiTag})`
+          : engine === 'fallback'
+            ? `ENGINE: fallback (${fallbackReason || 'WebGL/WASM unavailable'})`
+            : engine === 'loading'
+              ? 'ENGINE: loading...'
+              : 'ENGINE: off';
       const glowPart =
         effectiveMode === 'hybrid'
           ? ` (${Math.round((hybridGlow || 0) * 100)}%→${Math.round((zenGlow || hybridGlow || 0) * 100)}% zen)`
           : '';
-      const gridPart = effectiveMode === 'ascii' || effectiveMode === 'hybrid' ? ` ${asciiFontSize || 14}px` : '';
+      const gridPart = effectiveMode === 'ascii' || effectiveMode === 'hybrid' ? ` ${asciiFontSize || 13.5}px` : '';
       const cfgPart = configuredMode === 'auto' ? ' [auto]' : '';
-      const poolPart = poolSize ? ` (${poolSize} presets)` : '';
       const profilePart = profileLabel
-        ? ` | ${profileLabel}: ${effectiveMode || 'off'}${glowPart}${gridPart}${cfgPart}${poolPart}`
+        ? ` | ${profileLabel}: ${effectiveMode || 'off'}${glowPart}${gridPart}${cfgPart}`
         : '';
-      const presetPart = presetName ? `\nPreset: ${presetName}` : '';
+      const total = deckSize || poolSize || 0;
+      const posPart = deckPos && total ? `[${deckPos}/${total}] ` : total ? `[0/${total}] ` : '';
+      const presetPart = presetName ? `\nPreset ${posPart}${presetName}` : '';
       rendererStatusEl.textContent = `${engineLabel}${profilePart}${presetPart}`;
+      if (nextCountdownEl && engine === 'butterchurn' && typeof nextSwapSec === 'number') {
+        nextCountdownEl.textContent = `NEXT: ${nextSwapSec}s`;
+      }
     },
   };
 }

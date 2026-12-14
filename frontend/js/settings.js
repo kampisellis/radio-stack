@@ -1,8 +1,8 @@
 /* settings.js — persisted user preferences + device capability detection */
 
-const SETTINGS_KEY = 'radio_settings_v6';
-const LEGACY_V5_KEY = 'radio_settings_v5';
-const LEGACY_V4_KEY = 'radio_settings_v4';
+const SETTINGS_KEY = 'radio_settings_v7';
+const LEGACY_KEYS = ['radio_settings_v6', 'radio_settings_v5', 'radio_settings_v4'];
+const STALE_KEYS = ['radio_preset_lock', 'radio_locked_preset', 'radio_viz_engine'];
 const VALID_VISUAL_MODES = new Set(['auto', 'ascii', 'hybrid', 'fluid']);
 
 export function isTouchDevice() {
@@ -91,6 +91,8 @@ function sanitizeSettings(raw) {
 
   const visualMode = sanitizeVisualMode(raw.visualMode, raw.asciiFilter);
 
+  // Explicitly allowlist only clean v7 settings keys so stale/corrupt legacy flags
+  // (e.g. presetLocked, lockedPreset, old engine/mode strings) can never stick.
   return {
     visualizer: typeof raw.visualizer === 'boolean' ? raw.visualizer : defaults.visualizer,
     visualMode,
@@ -113,24 +115,46 @@ function sanitizeSettings(raw) {
   };
 }
 
+function purgeStaleKeys() {
+  try {
+    for (const key of STALE_KEYS) {
+      window.localStorage.removeItem(key);
+    }
+  } catch (_) {
+    // Ignore storage privacy errors
+  }
+}
+
 let currentSettings = loadSettings();
 const subscribers = new Set();
 
 function loadSettings() {
+  purgeStaleKeys();
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (raw) {
-      return sanitizeSettings(JSON.parse(raw));
+      const parsed = JSON.parse(raw);
+      const clean = sanitizeSettings(parsed);
+      return clean;
     }
-    // Migrate v5/v4 preferences cleanly into v6 while preserving all user preferences
-    for (const key of [LEGACY_V5_KEY, LEGACY_V4_KEY]) {
+    // Migrate v6/v5/v4 preferences cleanly into v7 while dropping stale/broken keys
+    for (const key of LEGACY_KEYS) {
       const legacyRaw = window.localStorage.getItem(key);
       if (legacyRaw) {
-        const legacy = JSON.parse(legacyRaw);
-        if (legacy && typeof legacy === 'object') {
-          const migrated = sanitizeSettings(legacy);
-          persistSettings(migrated);
-          return migrated;
+        try {
+          const legacy = JSON.parse(legacyRaw);
+          if (legacy && typeof legacy === 'object') {
+            const migrated = sanitizeSettings(legacy);
+            persistSettings(migrated);
+            return migrated;
+          }
+        } catch (_) {
+          // Corrupted legacy JSON — discard and keep checking
+          try {
+            window.localStorage.removeItem(key);
+          } catch (_) {
+            // Ignore
+          }
         }
       }
     }
@@ -167,8 +191,10 @@ export function resetSettings() {
   currentSettings = getDefaultSettings();
   try {
     window.localStorage.removeItem(SETTINGS_KEY);
-    window.localStorage.removeItem(LEGACY_V5_KEY);
-    window.localStorage.removeItem(LEGACY_V4_KEY);
+    for (const key of LEGACY_KEYS) {
+      window.localStorage.removeItem(key);
+    }
+    purgeStaleKeys();
   } catch (_) {
     // Ignore
   }

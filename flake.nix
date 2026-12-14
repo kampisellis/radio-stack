@@ -73,8 +73,40 @@
               tar -xzf "${butterchurnSrc}" -C tmp/bc
               tar -xzf "${butterchurnPresetsSrc}" -C tmp/presets
 
-              # Static ESM build with embedded WASM (strip missing sourceMappingURL comment)
-              sed '/^\/\/# sourceMappingURL=/d' tmp/bc/package/dist/butterchurn.min.js > "$out/butterchurn.min.js"
+              # Static ESM build with embedded WASM:
+              # - strip missing sourceMappingURL comment
+              # - use standard detached <canvas> instead of OffscreenCanvas (prevents WebGL2 null crash on mobile Safari/WebViews & enables reliable webglcontextlost recovery)
+              # - reduce WASM linear memory from 128 MB/preset to 64 KB (non-megabuf) / 2 MB (megabuf) to prevent mobile/desktop WASM OOM
+              node --input-type=module - "tmp/bc/package/dist/butterchurn.min.js" "$out/butterchurn.min.js" <<'EOF'
+              import { readFileSync, writeFileSync } from "node:fs";
+
+              const [inPath, outPath] = process.argv.slice(2);
+              let code = readFileSync(inPath, "utf8").replace(/^\/\/# sourceMappingURL=.*$/gm, "");
+
+              const patches = [
+                [
+                  "t.MAX_LOOP_COUNT=1048576,t.BUFFER_SIZE=8388608,t.WASM_MEMORY_SIZE=Math.ceil(8*t.BUFFER_SIZE*2/65536)",
+                  "t.MAX_LOOP_COUNT=1048576,t.BUFFER_SIZE=131072,t.WASM_MEMORY_SIZE=Math.ceil(8*t.BUFFER_SIZE*2/65536)",
+                ],
+                [
+                  "T=[[1,...r.unsignedLEB128(A.WASM_MEMORY_SIZE),...r.unsignedLEB128(A.WASM_MEMORY_SIZE)]]",
+                  "T=[[1,...r.unsignedLEB128(u.includes(\"_getBufferIndex\")?A.WASM_MEMORY_SIZE:1),...r.unsignedLEB128(u.includes(\"_getBufferIndex\")?A.WASM_MEMORY_SIZE:1)]]",
+                ],
+                [
+                  "window.OffscreenCanvas?this.internalCanvas=new OffscreenCanvas(s,r):(this.internalCanvas=document.createElement(\"canvas\"),this.internalCanvas.width=s,this.internalCanvas.height=r)",
+                  "(this.internalCanvas=document.createElement(\"canvas\"),this.internalCanvas.width=s,this.internalCanvas.height=r)",
+                ],
+              ];
+
+              for (const [find, replace] of patches) {
+                if (!code.includes(find)) {
+                  throw new Error("Expected Butterchurn patch anchor not found: " + find);
+                }
+                code = code.replace(find, replace);
+              }
+
+              writeFileSync(outPath, code, "utf8");
+              EOF
               sed '/^\/\/# sourceMappingURL=/d' tmp/bc/package/dist/isSupported.min.js > "$out/isSupported.min.js"
 
               # Build deterministic custom curated preset pack (only the exclusive station presets from base/extra/md1/nonMinimal)
@@ -112,7 +144,10 @@
                 "sampler_pw_noisevol_lq", "sampler_fw_noisevol_lq", "sampler_fc_noisevol_lq", "sampler_pc_noisevol_lq",
                 "sampler_pw_noisevol_hq", "sampler_fw_noisevol_hq", "sampler_fc_noisevol_hq", "sampler_pc_noisevol_hq",
               ]);
-              const BLOCKED_PRESETS = new Set(["Flexi + Martin - astral projection"]);
+              const BLOCKED_PRESETS = new Set([
+                "Flexi + Martin - astral projection",
+                "Rovastar & Loadus + Zylot - FractalDrop (Spark Machine v2.0)",
+              ]);
 
               const seen = new Map();
               const orderedNames = [];
@@ -174,7 +209,7 @@
               writeFileSync(outPath, bundle, "utf8");
               EOF
 
-              printf '%s\n' 'butterchurn@3.0.0-beta.5+curated-210-v2' > "$out/.stamp"
+              printf '%s\n' 'butterchurn@3.0.0-beta.5+curated-168-v3' > "$out/.stamp"
               runHook postInstall
             '';
 

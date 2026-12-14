@@ -232,11 +232,16 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     }
   }
 
+  function ensureAudioContextRunning() {
+    if (!audioCtx) return;
+    if (audioCtx.state !== 'running' && audioCtx.state !== 'closed') {
+      audioCtx.resume().catch(() => {});
+    }
+  }
+
   function attachWebAudioSync() {
     if (webAudioBound || !audioEl) {
-      if (audioCtx && audioCtx.state === 'suspended') {
-        audioCtx.resume().catch(() => {});
-      }
+      ensureAudioContextRunning();
       return analyserNode;
     }
     const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -247,7 +252,7 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
       analyserNode = audioCtx.createAnalyser();
       analyserNode.fftSize = 512;
       // Lower smoothing preserves punchy kick/snare & soft lo-fi/dub transients for onset detection
-      analyserNode.smoothingTimeConstant = 0.42;
+      analyserNode.smoothingTimeConstant = 0.4;
 
       analysisFilterNode = audioCtx.createBiquadFilter();
       applyEQParamsToNode(analysisFilterNode, currentAnalysisEQ);
@@ -265,9 +270,7 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
 
       webAudioBound = true;
 
-      if (audioCtx.state === 'suspended') {
-        audioCtx.resume().catch(() => {});
-      }
+      ensureAudioContextRunning();
       if (onAnalyserChange) onAnalyserChange(analyserNode);
       if (onAudioGraphChange) {
         onAudioGraphChange({
@@ -443,10 +446,19 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   initMediaSession();
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && shouldPlay && audioCtx && audioCtx.state === 'suspended') {
-      audioCtx.resume().catch(() => {});
+    if (!document.hidden && shouldPlay) {
+      ensureAudioContextRunning();
     }
   });
+
+  // Safety net for mobile Safari/Chrome if AudioContext enters 'suspended' or 'interrupted'
+  const resumeOnGesture = () => {
+    if (shouldPlay) {
+      ensureAudioContextRunning();
+    }
+  };
+  window.addEventListener('pointerdown', resumeOnGesture, { passive: true });
+  window.addEventListener('keydown', resumeOnGesture, { passive: true });
 
   function play(mount, { withWebAudio = false } = {}) {
     if (mount) currentMount = mount;

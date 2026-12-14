@@ -386,8 +386,8 @@
                 <input type="text" id="set-charset" placeholder="auto (station default)" maxlength="20" spellcheck="false" />
               </label>
               <p class="setting-note">
-                In <strong>auto</strong> mode each station runs its own curated exclusive Butterchurn WASM pool (35 lightweight
-                presets per station, beat-synced transitions, 24–30 FPS flow cap) filtered through a GPU WebGL2 glyph-atlas ASCII
+                In <strong>auto</strong> mode each station runs its own curated exclusive Butterchurn WASM deck (28 presets per
+                station, smooth monotonic transitions, 24–30 FPS flow cap) filtered through a GPU WebGL2 glyph-atlas ASCII
                 shader. Disabling visualizer detaches Web Audio.
               </p>
             </div>
@@ -579,7 +579,7 @@
         <div id="dev-renderer-status" class="dev-status-box">Visualizer status</div>
         <div class="dev-diag-box" aria-label="Live audio and framerate diagnostics">
           <div class="dev-diag-head">
-            <span>AUDIO_REACTIVITY</span>
+            <span id="dev-next-countdown" class="dev-fps-readout">NEXT: --s</span>
             <span id="dev-ascii-tag" class="dev-fps-readout">GPU ASCII</span>
             <span id="dev-fps-readout" class="dev-fps-readout">-- FPS</span>
           </div>

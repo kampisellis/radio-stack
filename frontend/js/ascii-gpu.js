@@ -1,6 +1,6 @@
-/* ascii-gpu.js — Single-pass WebGL2 GPU Glyph-Atlas ASCII post-processor (0 CPU readback, 0 fillText loop, 2D fallback) */
+/* ascii-gpu.js — Single-pass WebGL2 GPU Glyph-Atlas ASCII post-processor (preserves preset depth, geometry & color gradations; 0 CPU readback) */
 
-const FALLBACK_CHARSET = ' .:-=+*#%@';
+const FALLBACK_CHARSET = ' .,:;-~=+*#%@';
 
 const VERTEX_SRC = `#version 300 es
 out vec2 v_uv;
@@ -37,7 +37,6 @@ uniform float u_blackFloor;
 uniform float u_contrast;
 uniform float u_gamma;
 uniform float u_highlightKnee;
-uniform float u_avoidMuddyRed;
 uniform float u_contours;
 uniform float u_contourGain;
 
@@ -46,8 +45,8 @@ uniform float u_mid;
 uniform float u_high;
 uniform float u_beat;
 uniform float u_energy;
-uniform vec4 u_react; // x: kickZoom, y: swellStrength, z: elasticBounceY, w: calmBreathGlow
-uniform vec4 u_remix; // x: mirrorMode (0..3), y: secondaryBias (-0.25..0.25), z: flipY (0/1), w: sparkleStrength
+uniform vec4 u_react; // x: kickZoom, y: swellStrength, z: bassSwayY, w: calmBreath
+uniform float u_sparkle;
 uniform float u_bannerAlpha;
 
 vec3 rgb2hsv(vec3 c) {
@@ -83,25 +82,13 @@ vec3 hsv2rgb(vec3 hsv) {
   return rgb + vec3(m);
 }
 
-vec2 applyRemixUV(vec2 uv) {
-  // Per-station expressive motion: kick breathing zoom + elastic sub-bass bounce (groove) + soft radial swell (fuzz)
+vec2 applyAudioUV(vec2 uv) {
+  // Subtle musical micro-reactivity without distorting authentic preset geometry
   float kickDrive = u_beat * 0.72 + u_bass * 0.28;
-  float swellDrive = u_react.y * (u_bass * 0.55 + u_mid * 0.45) * 0.045;
+  float swellDrive = u_react.y * (u_bass * 0.55 + u_mid * 0.45) * 0.035;
   float zoom = 1.0 - u_react.x * kickDrive - swellDrive;
   vec2 p = (uv - 0.5) * zoom + 0.5;
   p.y += u_react.z * (u_bass * 0.65 + u_beat * 0.35);
-
-  if (u_remix.z > 0.5) {
-    p.y = 1.0 - p.y;
-  }
-  float mode = u_remix.x;
-  if (mode > 2.5) {
-    p = 1.0 - p;
-  } else if (mode > 1.5) {
-    p = 1.0 - abs(p * 2.0 - 1.0);
-  } else if (mode > 0.5) {
-    p.x = 1.0 - abs(p.x * 2.0 - 1.0);
-  }
   return clamp(p, vec2(0.002), vec2(0.998));
 }
 
@@ -114,7 +101,7 @@ void main() {
   vec2 cellIdx = floor(cellPos);
   vec2 localUV = fract(cellPos);
   vec2 cellCenterUV = (cellIdx + 0.5) / u_grid;
-  vec2 srcUV = applyRemixUV(cellCenterUV);
+  vec2 srcUV = applyAudioUV(cellCenterUV);
 
   vec3 srcCol = texture(u_source, srcUV).rgb;
   float lum = luma(srcCol);
@@ -129,25 +116,25 @@ void main() {
   vec3 glyphCol = u_accent;
 
   if (tAlpha > 0.16) {
-    float boosted = clamp(max(pow(max(lum, 0.0), 0.85), 0.5 + 0.5 * tAlpha), 0.0, 0.999);
+    float boosted = clamp(max(pow(max(lum, 0.0), 0.85), 0.52 + 0.48 * tAlpha), 0.0, 0.999);
     float minIdx = max(1.0, floor(u_charCount * 0.45));
     charIdx = clamp(floor(boosted * u_charCount), minIdx, u_charCount - 1.0);
-    glyphCol = mix(u_accent, srcCol, 0.18) * 0.96;
+    glyphCol = mix(u_accent, srcCol, 0.22) * 0.96;
   } else {
     float val = 0.0;
     if (u_contours > 0.5) {
       vec2 texel = 1.0 / max(u_grid, vec2(1.0));
-      float rLum = luma(texture(u_source, applyRemixUV(cellCenterUV + vec2(texel.x, 0.0))).rgb);
-      float dLum = luma(texture(u_source, applyRemixUV(cellCenterUV - vec2(0.0, texel.y))).rgb);
+      float rLum = luma(texture(u_source, applyAudioUV(cellCenterUV + vec2(texel.x, 0.0))).rgb);
+      float dLum = luma(texture(u_source, applyAudioUV(cellCenterUV - vec2(0.0, texel.y))).rgb);
       float grad = abs(lum - rLum) + abs(lum - dLum);
-      float rawC = max(0.0, grad * u_contourGain + (lum - u_blackFloor) * 0.22);
+      float rawC = max(0.0, grad * u_contourGain + max(0.0, lum - u_blackFloor) * 0.24);
       val = rawC / (1.0 + u_highlightKnee * rawC);
     } else {
-      float invSpan = 1.0 / max(0.25, 1.0 - u_blackFloor);
+      float invSpan = 1.0 / max(0.35, 1.0 - u_blackFloor);
       float floored = max(0.0, (lum - u_blackFloor) * invSpan);
       if (floored > 0.001) {
         float lifted = pow(floored, u_gamma) * u_contrast;
-        val = (lifted / (1.0 + u_highlightKnee * lifted)) * (1.0 + u_highlightKnee * 0.52);
+        val = (lifted / (1.0 + u_highlightKnee * lifted)) * (1.0 + u_highlightKnee * 0.45);
         val = clamp(val, 0.0, 0.999);
       }
     }
@@ -160,43 +147,37 @@ void main() {
       return;
     }
 
-    // Unified 2-tone station color grading + saturation-preserving source harmony
+    // Preserve each preset's authentic color gradations & 3D shading depth,
+    // with gentle harmonic blending toward the station's primary + secondary accent.
     vec3 srcHsv = rgb2hsv(srcCol);
-    vec3 accHsv = rgb2hsv(u_accent);
-    vec3 secHsv = rgb2hsv(u_secondary);
-
-    // Blend smoothly between station primary accent and secondary harmonic across pixel hue & remix bias
-    float secWave = clamp(0.5 + 0.42 * sin(srcHsv.x * 1.0472 + cellCenterUV.x * 2.2) + u_remix.y, 0.0, 1.0);
-    vec3 targetCol = mix(u_accent, u_secondary, secWave * 0.62);
+    float secWave = clamp(0.5 + 0.4 * sin(srcHsv.x * 1.0472 + cellCenterUV.x * 1.8), 0.0, 1.0);
+    vec3 targetCol = mix(u_accent, u_secondary, secWave * 0.55);
     vec3 targetHsv = rgb2hsv(targetCol);
 
-    float pHue = srcHsv.x;
-    if (u_avoidMuddyRed > 0.5 && (pHue < 1.15 || pHue > 5.45)) {
-      pHue = (pHue > 0.55 && pHue < 1.15) ? 1.9 : 3.35;
-    }
-
-    float themeWeight = 1.0 - u_colorMix;
+    float themeWeight = clamp(1.0 - u_colorMix, 0.0, 0.65);
     float outH = targetHsv.x;
-    float outS = clamp(targetHsv.y * (0.62 + 0.38 * themeWeight), 0.0, 1.0);
+    float outS = clamp(targetHsv.y * (0.52 + 0.34 * themeWeight), 0.0, 1.0);
 
-    if (srcHsv.y >= 0.14) {
-      float dh = targetHsv.x - pHue;
+    if (srcHsv.y >= 0.10) {
+      float dh = targetHsv.x - srcHsv.x;
       if (dh > 3.0) dh -= 6.0;
       else if (dh < -3.0) dh += 6.0;
-      // Stronger harmonization keeps random Butterchurn presets cohesive with the station palette
-      float pull = abs(dh) > 2.1 ? min(0.88, themeWeight + 0.3) : min(0.85, themeWeight + 0.14);
-      outH = mod(pHue + dh * pull + 6.0, 6.0);
-      outS = clamp(max(srcHsv.y * 0.88, max(accHsv.y, secHsv.y) * (0.58 + 0.42 * themeWeight)), 0.0, 1.0);
+      // Gentle harmonic nudge keeps native preset colors vivid & distinct across presets
+      float pull = themeWeight * 0.65;
+      outH = mod(srcHsv.x + dh * pull + 6.0, 6.0);
+      outS = clamp(mix(srcHsv.y, max(srcHsv.y, targetHsv.y * 0.84), themeWeight * 0.55), 0.14, 1.0);
     }
 
-    // Per-station expressive luminosity & hi-hat sparkle (controlled, zero strobing or whiteout)
-    float highSparkle = smoothstep(0.64, 0.98, val) * u_high * u_remix.w;
-    float swellLift = u_react.y * (u_bass * 0.55 + u_mid * 0.45) * 0.22;
+    // Depth-preserving luminosity: dim shadows stay subtly dim, foreground highlights pop cleanly
+    float highSparkle = smoothstep(0.68, 0.98, val) * u_high * u_sparkle;
+    float swellLift = u_react.y * (u_bass * 0.55 + u_mid * 0.45) * 0.16;
     float calmBreath = u_react.w * (u_bass * 0.7 + u_energy * 0.3);
-    float beatLift = u_beat * 0.22 + u_energy * 0.08 + swellLift + calmBreath;
-    float outV = clamp(max(srcHsv.z, 0.2) * (0.72 + beatLift) + highSparkle * 0.26, 0.0, 1.0);
+    float beatLift = u_beat * 0.16 + u_energy * 0.06 + swellLift + calmBreath;
+    float baseV = mix(pow(val, 0.82), srcHsv.z, 0.45);
+    float outV = clamp(baseV * (0.86 + beatLift) + highSparkle * 0.22, 0.10, 1.0);
+
     glyphCol = hsv2rgb(vec3(outH, outS, outV));
-    glyphCol = mix(glyphCol, vec3(1.0), highSparkle * 0.32 + smoothstep(0.74, 0.98, val) * u_beat * 0.16);
+    glyphCol = mix(glyphCol, vec3(1.0), highSparkle * 0.26 + smoothstep(0.78, 0.99, val) * u_beat * 0.12);
   }
 
   // Sample pre-rendered monospace glyph atlas
@@ -229,6 +210,7 @@ export function createAsciiRenderer(asciiEl) {
   let bannerTex = null;
   let contextLost = false;
   let useGpu = false;
+  let listenersBound = false;
 
   let cachedAtlasKey = '';
   let verifiedChars = FALLBACK_CHARSET;
@@ -277,6 +259,29 @@ export function createAsciiRenderer(asciiEl) {
     );
   }
 
+  function bindContextListenersOnce() {
+    if (listenersBound || !asciiEl) return;
+    listenersBound = true;
+    asciiEl.addEventListener(
+      'webglcontextlost',
+      (ev) => {
+        ev.preventDefault();
+        contextLost = true;
+      },
+      false,
+    );
+    asciiEl.addEventListener(
+      'webglcontextrestored',
+      () => {
+        contextLost = false;
+        cachedAtlasKey = '';
+        cachedBannerKey = '';
+        initWebGL();
+      },
+      false,
+    );
+  }
+
   function initWebGL() {
     if (!asciiEl) return false;
     try {
@@ -287,12 +292,12 @@ export function createAsciiRenderer(asciiEl) {
         stencil: false,
         premultipliedAlpha: true,
         preserveDrawingBuffer: false,
-        powerPreference: 'low-power',
+        powerPreference: 'default',
       });
     } catch (_) {
       gl = null;
     }
-    if (!gl) return false;
+    if (!gl || gl.isContextLost()) return false;
 
     const vs = compileShader(gl.VERTEX_SHADER, VERTEX_SRC);
     const fs = compileShader(gl.FRAGMENT_SHADER, FRAG_SRC);
@@ -347,7 +352,6 @@ export function createAsciiRenderer(asciiEl) {
       u_contrast: gl.getUniformLocation(program, 'u_contrast'),
       u_gamma: gl.getUniformLocation(program, 'u_gamma'),
       u_highlightKnee: gl.getUniformLocation(program, 'u_highlightKnee'),
-      u_avoidMuddyRed: gl.getUniformLocation(program, 'u_avoidMuddyRed'),
       u_contours: gl.getUniformLocation(program, 'u_contours'),
       u_contourGain: gl.getUniformLocation(program, 'u_contourGain'),
       u_bass: gl.getUniformLocation(program, 'u_bass'),
@@ -356,29 +360,11 @@ export function createAsciiRenderer(asciiEl) {
       u_beat: gl.getUniformLocation(program, 'u_beat'),
       u_energy: gl.getUniformLocation(program, 'u_energy'),
       u_react: gl.getUniformLocation(program, 'u_react'),
-      u_remix: gl.getUniformLocation(program, 'u_remix'),
+      u_sparkle: gl.getUniformLocation(program, 'u_sparkle'),
       u_bannerAlpha: gl.getUniformLocation(program, 'u_bannerAlpha'),
     };
 
-    asciiEl.addEventListener(
-      'webglcontextlost',
-      (ev) => {
-        ev.preventDefault();
-        contextLost = true;
-      },
-      false,
-    );
-    asciiEl.addEventListener(
-      'webglcontextrestored',
-      () => {
-        contextLost = false;
-        cachedAtlasKey = '';
-        cachedBannerKey = '';
-        initWebGL();
-      },
-      false,
-    );
-
+    bindContextListenersOnce();
     useGpu = true;
     return true;
   }
@@ -405,7 +391,7 @@ export function createAsciiRenderer(asciiEl) {
       return { chars: verifiedChars, charW: cachedCharW, cellH: cachedCellH };
     }
 
-    // Measure monospace width and verify uniform glyphs (+-12% of 'M')
+    // Measure monospace width and verify uniform glyphs (+-14% of 'M')
     atlasCtx.font = `${roundedSize}px ${fontFamily}`;
     const mW = atlasCtx.measureText('MMMMMMMMMM').width / 10;
     const charW = Math.max(3, mW > 0 ? mW : roundedSize * 0.6);
@@ -434,7 +420,7 @@ export function createAsciiRenderer(asciiEl) {
     cachedCellH = cellH;
 
     // Pre-render supersampled glyph strip texture (2x crispness)
-    if (useGpu && gl && !contextLost) {
+    if (useGpu && gl && !contextLost && !gl.isContextLost()) {
       const superScale = 2;
       const tileW = Math.max(12, Math.ceil(charW * superScale));
       const tileH = Math.max(16, Math.ceil(cellH * superScale));
@@ -465,7 +451,7 @@ export function createAsciiRenderer(asciiEl) {
   }
 
   function uploadBannerIfNeeded(bannerCanvasEl, bannerKey) {
-    if (!useGpu || !gl || contextLost) return;
+    if (!useGpu || !gl || contextLost || gl.isContextLost()) return;
     if (!bannerCanvasEl || !bannerKey) {
       if (cachedBannerKey !== '') {
         cachedBannerKey = '';
@@ -490,14 +476,14 @@ export function createAsciiRenderer(asciiEl) {
       asciiEl.width = w;
       asciiEl.height = h;
     }
-    if (useGpu && gl && !contextLost) {
+    if (useGpu && gl && !contextLost && !gl.isContextLost()) {
       gl.viewport(0, 0, w, h);
     }
   }
 
   function clear() {
     if (!asciiEl) return;
-    if (useGpu && gl && !contextLost) {
+    if (useGpu && gl && !contextLost && !gl.isContextLost()) {
       gl.viewport(0, 0, asciiEl.width, asciiEl.height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -509,14 +495,13 @@ export function createAsciiRenderer(asciiEl) {
     }
   }
 
-  // Ultra-lightweight 2D fallback (1 fillText per row — zero multi-color CPU stalls)
+  // Ultra-lightweight 2D fallback (only used if browser lacks WebGL2 completely)
   function renderFallback2D({
     sourceCanvas,
     viewW,
     viewH,
     cols,
     rows,
-    charW,
     cellH,
     fontSize,
     fontFamily,
@@ -553,7 +538,7 @@ export function createAsciiRenderer(asciiEl) {
     ctx2d.fillStyle = themeColor;
 
     const charLen = chars.length;
-    const invSpan = 1 / Math.max(0.25, 1 - blackFloor);
+    const invSpan = 1 / Math.max(0.35, 1 - blackFloor);
     for (let y = 0; y < rows; y++) {
       let line = '';
       const rowOff = y * cols;
@@ -565,7 +550,7 @@ export function createAsciiRenderer(asciiEl) {
           line += ' ';
         } else {
           const lifted = Math.pow(floored, gamma) * contrast;
-          const val = Math.min(0.999, (lifted / (1 + highlightKnee * lifted)) * (1 + highlightKnee * 0.52));
+          const val = Math.min(0.999, (lifted / (1 + highlightKnee * lifted)) * (1 + highlightKnee * 0.45));
           line += chars[Math.min(charLen - 1, Math.floor(val * charLen))];
         }
       }
@@ -591,7 +576,6 @@ export function createAsciiRenderer(asciiEl) {
     contrast,
     gamma,
     highlightKnee,
-    avoidMuddyRed,
     contours,
     contourGain,
     bass,
@@ -600,7 +584,7 @@ export function createAsciiRenderer(asciiEl) {
     beat,
     energy,
     react,
-    remix,
+    sparkleStrength,
     bannerCanvas,
     bannerKey,
     bannerAlpha,
@@ -611,8 +595,7 @@ export function createAsciiRenderer(asciiEl) {
     const cols = Math.max(8, Math.ceil(viewW / charW));
     const rows = Math.max(6, Math.ceil(viewH / cellH));
 
-    if (useGpu && gl && program && !contextLost) {
-      // Upload live visualizer frame directly to GPU texture (zero CPU readback!)
+    if (useGpu && gl && program && !contextLost && !gl.isContextLost()) {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, sourceTex);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
@@ -653,7 +636,6 @@ export function createAsciiRenderer(asciiEl) {
       gl.uniform1f(u.u_contrast, contrast);
       gl.uniform1f(u.u_gamma, gamma);
       gl.uniform1f(u.u_highlightKnee, highlightKnee);
-      gl.uniform1f(u.u_avoidMuddyRed, avoidMuddyRed ? 1.0 : 0.0);
       gl.uniform1f(u.u_contours, contours ? 1.0 : 0.0);
       gl.uniform1f(u.u_contourGain, contourGain);
 
@@ -663,33 +645,34 @@ export function createAsciiRenderer(asciiEl) {
       gl.uniform1f(u.u_beat, beat);
       gl.uniform1f(u.u_energy, energy);
       gl.uniform4f(u.u_react, react[0], react[1], react[2], react[3]);
-      gl.uniform4f(u.u_remix, remix[0], remix[1], remix[2], remix[3]);
+      gl.uniform1f(u.u_sparkle, sparkleStrength);
       gl.uniform1f(u.u_bannerAlpha, bannerAlpha);
 
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       return { cols, rows, charW, cellH };
     }
 
-    renderFallback2D({
-      sourceCanvas,
-      viewW,
-      viewH,
-      cols,
-      rows,
-      charW,
-      cellH,
-      fontSize,
-      fontFamily,
-      chars,
-      bgColor,
-      bgRGB,
-      themeColor,
-      backdropAlpha,
-      blackFloor,
-      gamma,
-      contrast,
-      highlightKnee,
-    });
+    if (ctx2d) {
+      renderFallback2D({
+        sourceCanvas,
+        viewW,
+        viewH,
+        cols,
+        rows,
+        cellH,
+        fontSize,
+        fontFamily,
+        chars,
+        bgColor,
+        bgRGB,
+        themeColor,
+        backdropAlpha,
+        blackFloor,
+        gamma,
+        contrast,
+        highlightKnee,
+      });
+    }
     return { cols, rows, charW, cellH };
   }
 
@@ -698,7 +681,8 @@ export function createAsciiRenderer(asciiEl) {
     clear,
     render,
     ensureMetrics: (rawCharset, fontSize, fontFamily) => ensureGlyphAtlas(rawCharset, fontSize, fontFamily),
-    isGpu: () => useGpu && !contextLost,
-    getBackend: () => (useGpu && !contextLost ? 'webgl2-gpu-ascii' : '2d-ascii-fallback'),
+    isGpu: () => useGpu && !contextLost && Boolean(gl && !gl.isContextLost()),
+    getBackend: () =>
+      useGpu && !contextLost && Boolean(gl && !gl.isContextLost()) ? 'webgl2-gpu-ascii' : '2d-ascii-fallback',
   };
 }
