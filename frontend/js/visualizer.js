@@ -11,7 +11,7 @@ const ASCII_BANNER_FADE_OUT_MS = 2400;
 const ASCII_BANNER_TOTAL_MS = ASCII_BANNER_FADE_IN_MS + ASCII_BANNER_HOLD_MS + ASCII_BANNER_FADE_OUT_MS;
 const TRACK_CHANGE_COOLDOWN_MS = 12000;
 const BEAT_SYNC_WINDOW_MS = 2500;
-const RECENT_PRESET_MEMORY = 15;
+const RESHUFFLE_TAIL_GUARD = 3;
 const MAX_PRESET_SHADER_CHARS = 4800;
 const FALLBACK_CHARSET = ' .:-=+*#%@';
 
@@ -20,7 +20,20 @@ const BLOCKED_PRESETS = new Set([
   'Flexi + Martin - astral projection',
 ]);
 
-// Station-curated visual & audio-reactivity profiles (20 exclusive lightweight presets per station, 0 overlaps,
+const BUILTIN_SAMPLERS = new Set([
+  'sampler_main', 'sampler_fw_main', 'sampler_fc_main', 'sampler_pw_main', 'sampler_pc_main',
+  'sampler_blur1', 'sampler_blur2', 'sampler_blur3',
+  'sampler_noise_lq', 'sampler_noise_lq_lite', 'sampler_noise_mq', 'sampler_noise_hq',
+  'sampler_pw_noise_lq', 'sampler_noisevol_lq', 'sampler_noisevol_hq',
+  'sampler_fw_noise_lq', 'sampler_fc_noise_lq', 'sampler_pc_noise_lq',
+  'sampler_fw_noise_mq', 'sampler_fc_noise_mq', 'sampler_pw_noise_mq', 'sampler_pc_noise_mq',
+  'sampler_fw_noise_hq', 'sampler_fc_noise_hq', 'sampler_pw_noise_hq', 'sampler_pc_noise_hq',
+  'sampler_pw_noise_lq_lite', 'sampler_fw_noise_lq_lite', 'sampler_fc_noise_lq_lite', 'sampler_pc_noise_lq_lite',
+  'sampler_pw_noisevol_lq', 'sampler_fw_noisevol_lq', 'sampler_fc_noisevol_lq', 'sampler_pc_noisevol_lq',
+  'sampler_pw_noisevol_hq', 'sampler_fw_noisevol_hq', 'sampler_fc_noisevol_hq', 'sampler_pc_noisevol_hq',
+]);
+
+// Station-curated visual & audio-reactivity profiles (35 exclusive lightweight presets per station, 0 overlaps,
 // frequent smooth beat-synced cycling, tailored EQ/headroom, 2-tone palette harmony, 13-14.5px GPU ASCII).
 export const STATION_VISUAL_PROFILES = {
   riot: {
@@ -262,6 +275,13 @@ function isPresetSafe(preset, name) {
   if (Number(b.gammaadj ?? 1) > 2.05) return false;
   const shaderLen = (preset.warp ? preset.warp.length : 0) + (preset.comp ? preset.comp.length : 0);
   if (shaderLen > MAX_PRESET_SHADER_CHARS) return false;
+  const shaderSrc = `${preset.warp || ''}\n${preset.comp || ''}`;
+  const samplers = shaderSrc.match(/sampler_[A-Za-z0-9_]+/g);
+  if (samplers) {
+    for (const s of samplers) {
+      if (!BUILTIN_SAMPLERS.has(s)) return false;
+    }
+  }
   return true;
 }
 
@@ -399,7 +419,7 @@ export function createVisualizer({
   let beatFlux = 0;
   let peaks = [];
 
-  // Butterchurn WASM state (capped 24-30 FPS, beat-synced shuffle bag)
+  // Butterchurn WASM state (capped 24-30 FPS, per-station Fisher-Yates full-deck shuffle)
   let bcModulePromise = null;
   let bcFailed = false;
   let bcViz = null;
@@ -408,9 +428,7 @@ export function createVisualizer({
   let bcInitToken = 0;
   let presetMap = null;
   let safePresetNames = [];
-  let presetQueue = [];
-  let presetIndex = 0;
-  const recentPresets = [];
+  const stationDecks = new Map();
   let currentPresetName = '';
   let presetCycleTimer = null;
   let lastPresetChangeMs = 0;
@@ -546,6 +564,7 @@ export function createVisualizer({
 
   function buildRendererStateSnapshot() {
     const eff = resolveEffectiveMode();
+    const activeDeck = stationDecks.get(activeStationSlug || 'default');
     return {
       mode: resolveRendererModeTag(),
       asciiBackend: asciiRenderer.getBackend(),
@@ -560,7 +579,7 @@ export function createVisualizer({
       zenGlow: resolveEffectiveZenGlow(),
       currentGlow,
       asciiFontSize: resolveEffectiveAsciiFontSize(),
-      poolSize: presetQueue.length || (activeProfile.presets ? activeProfile.presets.length : 0),
+      poolSize: (activeDeck && activeDeck.queue.length) || (activeProfile.presets ? activeProfile.presets.length : 0),
       presetName: currentPresetName,
       fps: Math.round(fpsSmooth),
       asciiFilter: eff === 'ascii' || eff === 'hybrid',
@@ -679,28 +698,60 @@ export function createVisualizer({
     }
   }
 
-  // --- Curated Shuffle-Bag Preset Pool & Butterchurn WASM Lifecycle ---
+  // --- Per-Station Fisher-Yates Full-Deck Preset Shuffle & Butterchurn WASM Lifecycle ---
 
-  function buildStationPresetQueue(slug) {
+  function getStationSafePool(slug) {
     if (!presetMap || safePresetNames.length === 0) return [];
     const profile = getStationVisualProfile(slug);
     const curated = (profile.presets || []).filter(
       (name) => Object.prototype.hasOwnProperty.call(presetMap, name) && isPresetSafe(presetMap[name], name),
     );
-    const pool = curated.length >= 6 ? curated : safePresetNames;
-    const recentSet = new Set(recentPresets);
-    const fresh = shuffleArray(pool.filter((n) => !recentSet.has(n)));
-    const older = shuffleArray(pool.filter((n) => recentSet.has(n)));
-    return fresh.concat(older);
+    return curated.length >= 6 ? curated : safePresetNames;
   }
 
-  function rememberPreset(name) {
+  function buildShuffledDeck(pool, lastPlayed) {
+    const shuffled = shuffleArray(pool);
+    if (shuffled.length > 1 && Array.isArray(lastPlayed) && lastPlayed.length > 0) {
+      const guardTail = new Set(lastPlayed.slice(-RESHUFFLE_TAIL_GUARD));
+      if (guardTail.has(shuffled[0])) {
+        const eligible = [];
+        for (let i = 1; i < shuffled.length; i++) {
+          if (!guardTail.has(shuffled[i])) {
+            eligible.push(i);
+          }
+        }
+        if (eligible.length > 0) {
+          const swapIdx = eligible[Math.floor(Math.random() * eligible.length)];
+          const tmp = shuffled[0];
+          shuffled[0] = shuffled[swapIdx];
+          shuffled[swapIdx] = tmp;
+        }
+      }
+    }
+    return shuffled;
+  }
+
+  function getStationDeck(slug) {
+    const key = slug || 'default';
+    let deck = stationDecks.get(key);
+    if (!deck) {
+      const pool = getStationSafePool(slug);
+      deck = {
+        queue: buildShuffledDeck(pool, []),
+        index: 0,
+        lastPlayed: [],
+      };
+      stationDecks.set(key, deck);
+    }
+    return deck;
+  }
+
+  function recordStationPlayed(slug, name) {
     if (!name) return;
-    const idx = recentPresets.indexOf(name);
-    if (idx !== -1) recentPresets.splice(idx, 1);
-    recentPresets.push(name);
-    if (recentPresets.length > RECENT_PRESET_MEMORY) {
-      recentPresets.shift();
+    const deck = getStationDeck(slug);
+    deck.lastPlayed.push(name);
+    if (deck.lastPlayed.length > RESHUFFLE_TAIL_GUARD) {
+      deck.lastPlayed.shift();
     }
   }
 
@@ -768,24 +819,28 @@ export function createVisualizer({
 
   async function loadNextPreset(blendTime) {
     if (!bcViz || !presetMap || presetLoading) return false;
-    if (presetQueue.length === 0 || presetIndex >= presetQueue.length) {
-      presetQueue = buildStationPresetQueue(activeStationSlug);
-      presetIndex = 0;
+    const slug = activeStationSlug;
+    const pool = getStationSafePool(slug);
+    if (pool.length === 0) return false;
+    const deck = getStationDeck(slug);
+    if (deck.queue.length === 0 || deck.index >= deck.queue.length) {
+      deck.queue = buildShuffledDeck(pool, deck.lastPlayed);
+      deck.index = 0;
     }
-    if (presetQueue.length === 0) return false;
+    if (deck.queue.length === 0) return false;
 
     presetLoading = true;
     const blend = typeof blendTime === 'number' && Number.isFinite(blendTime) ? blendTime : activeProfile.blendSec || 3.6;
     const token = bcInitToken;
     try {
       for (let tries = 0; tries < 8; tries++) {
-        if (presetIndex >= presetQueue.length) {
-          presetQueue = buildStationPresetQueue(activeStationSlug);
-          presetIndex = 0;
+        if (deck.index >= deck.queue.length) {
+          deck.queue = buildShuffledDeck(pool, deck.lastPlayed);
+          deck.index = 0;
         }
-        const name = presetQueue[presetIndex];
-        presetIndex += 1;
-        if (presetQueue.length > 1 && name === currentPresetName && tries < 5) {
+        const name = deck.queue[deck.index];
+        deck.index += 1;
+        if (deck.queue.length > 1 && name === currentPresetName && tries < 5) {
           continue;
         }
         const preset = presetMap[name];
@@ -796,7 +851,7 @@ export function createVisualizer({
           await bcViz.loadPreset(preset, blend);
           if (token !== bcInitToken) return false;
           currentPresetName = name;
-          rememberPreset(name);
+          recordStationPlayed(slug, name);
           rollPresetRemix();
           lastPresetChangeMs = performance.now();
           notifyRendererState();
@@ -834,8 +889,7 @@ export function createVisualizer({
       if (safePresetNames.length === 0) {
         throw new Error('No safe WASM-compatible presets available');
       }
-      presetQueue = buildStationPresetQueue(activeStationSlug);
-      presetIndex = 0;
+      getStationDeck(activeStationSlug);
 
       computeVizDimensions();
       canvasEl.width = vizW;
@@ -1484,8 +1538,7 @@ export function createVisualizer({
 
       if (changed && presetMap) {
         pendingPresetSwap = null;
-        presetQueue = buildStationPresetQueue(nextSlug);
-        presetIndex = 0;
+        getStationDeck(nextSlug);
         if (blend && bcReady && bcViz && !bcFailed) {
           loadNextPreset(activeProfile.blendSec || 3.6);
         }

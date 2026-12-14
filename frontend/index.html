@@ -4,13 +4,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>radio muega</title>
+  <title>Radio Muega Remastered</title>
   <meta name="description" content="Self-hosted multi-station live web radio — 6 thematic stations, live chat, zero tracking." />
   <meta name="theme-color" content="#000000" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black" />
-  <meta name="apple-mobile-web-app-title" content="radio muega" />
+  <meta name="apple-mobile-web-app-title" content="Radio Muega Remastered" />
 
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="manifest" href="manifest.json" />
@@ -167,14 +167,21 @@
   <!-- Splash screen (1 click/tap unlocks audio playback) -->
   <div id="splash-screen" role="dialog" aria-modal="true" aria-labelledby="splash-title" tabindex="0">
     <div class="splash-inner">
-      <h1 id="splash-title" class="notranslate" translate="no">radio muega</h1>
+      <h1 id="splash-title" class="notranslate" translate="no">Radio Muega Remastered</h1>
       <pre id="splash-ascii" aria-hidden="true">
-  +-----------------------------------+
-  |  [ LIVE MULTI-STATION BROADCAST ] |
-  |  ====|||||=======|||||=======|||| |
-  +-----------------------------------+
-      </pre>
-      <div id="splash-text">loading signal ...</div>
+            . - ~ ~ ~ - .
+         , '   . - ~ - .   ' ,
+       ,     , '   |   ' ,     ,
+      |     |    -(*)-    |     |
+       '     '   / | \   '     '
+         ' .    /--+--\    . '
+               /   |   \
+              /----+----\
+             /     |     \
+      ~~~~~~/______|______\~~~~~~
+        ~   ~   ~  ~  ~   ~   ~</pre>
+      <div id="splash-text">tuning signal ...</div>
+      <p id="splash-tagline">take a look at what the internet was made for</p>
     </div>
   </div>
 
@@ -219,7 +226,7 @@
   <!-- Fullscreen System Information Modal -->
   <div id="about-page" role="dialog" aria-modal="true" aria-labelledby="about-site-title" hidden>
     <div class="about-header">
-      <h2 id="about-site-title" class="notranslate" translate="no">radio muega</h2>
+      <h2 id="about-site-title" class="notranslate" translate="no">Radio Muega Remastered</h2>
       <button type="button" id="about-close">[ CLOSE ]</button>
     </div>
 
@@ -313,19 +320,13 @@
           <h3>MANIFESTO</h3>
           <div class="pane-scroll prose-content">
             <p>
-              This is an independent, self-hosted web radio running directly from a home server.
-              No algorithms, no engagement traps, no accounts, no trackers, and no ads.
+              Some of us are still looking for romance in small corners of the internet.
             </p>
             <p>
-              Every station pulls from a curated local library shuffled cleanly without endless loops.
-              Drop a folder, wait a couple of minutes, and the signal adapts automatically.
-            </p>
-            <p class="manifesto-highlight">
-              Six frequencies. One open stream. Tune in from a browser, a phone, or any external player.
+              This is for the ones who feel lonely, but in a good way. For the ones who already feel nostalgic for the life that's coming. For anyone feeling lost in the noise of the world, and for those keeping the fire burning, dreaming that one day it will all be ours.
             </p>
             <p>
-              Listen together in real time, share tracks you love with <strong>&lt;3</strong>,
-              or just let the broadcast run in the background late at night.
+              This radio was built completely on company time, out of wage slavery. Stealing back "productive" hours from the bosses to make something beautiful instead. Taking back our own work and time for ourselves. So thanks to them for the generous sponsorship.
             </p>
           </div>
         </section>
@@ -385,7 +386,7 @@
                 <input type="text" id="set-charset" placeholder="auto (station default)" maxlength="20" spellcheck="false" />
               </label>
               <p class="setting-note">
-                In <strong>auto</strong> mode each station runs its own curated exclusive Butterchurn WASM pool (20 lightweight
+                In <strong>auto</strong> mode each station runs its own curated exclusive Butterchurn WASM pool (35 lightweight
                 presets per station, beat-synced transitions, 24–30 FPS flow cap) filtered through a GPU WebGL2 glyph-atlas ASCII
                 shader. Disabling visualizer detaches Web Audio.
               </p>
@@ -453,7 +454,15 @@
         <section id="tab-credits" class="about-pane" role="tabpanel" hidden>
           <h3>CREDITS_AND_STACK</h3>
           <div class="pane-scroll prose-content">
-            <p>Built as a pure, declarative self-hosted broadcast stack running on NixOS.</p>
+            <p>
+              Small DIY web radio built with free and open-source software.<br />
+              No logs, no trackers, no analytics.
+            </p>
+            <p>Free (as in freedom)</p>
+            <p>
+              Track ideas, questions, or weird streams:<br />
+              - Matrix: @nosense:nope.chat
+            </p>
             <p><strong>core infrastructure :</strong></p>
             <ul>
               <li><strong>Liquidsoap</strong> &mdash; multi-station audio automation &amp; crossfading</li>
@@ -463,7 +472,7 @@
               <li><strong>Butterchurn WASM + GPU ASCII</strong> &mdash; self-hosted MilkDrop WASM visualizer + WebGL2 glyph-atlas ASCII shader</li>
               <li><strong>Vanilla HTML5 / CSS / ES Modules</strong> &mdash; zero external CDNs, strict CSP</li>
             </ul>
-            <p class="credits-signoff">~ self-hosted signal / zero trackers ~</p>
+            <p class="credits-signoff">~ self-hosted / no logs / no trackers ~</p>
           </div>
         </section>
 

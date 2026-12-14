@@ -10,6 +10,15 @@
     opacity: 0.42;
   }
 
+  #splash-screen {
+    padding: 16px;
+  }
+
+  .splash-inner {
+    padding: 8px 0;
+    gap: 14px;
+  }
+
   #channel-selector {
     top: var(--edge-gap);
     left: var(--edge-gap);
@@ -206,7 +215,7 @@
   }
 
   .about-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .about-sidebar {

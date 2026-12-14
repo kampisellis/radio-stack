@@ -100,10 +100,27 @@
                 }
               }
 
+              const BUILTIN_SAMPLERS = new Set([
+                "sampler_main", "sampler_fw_main", "sampler_fc_main", "sampler_pw_main", "sampler_pc_main",
+                "sampler_blur1", "sampler_blur2", "sampler_blur3",
+                "sampler_noise_lq", "sampler_noise_lq_lite", "sampler_noise_mq", "sampler_noise_hq",
+                "sampler_pw_noise_lq", "sampler_noisevol_lq", "sampler_noisevol_hq",
+                "sampler_fw_noise_lq", "sampler_fc_noise_lq", "sampler_pc_noise_lq",
+                "sampler_fw_noise_mq", "sampler_fc_noise_mq", "sampler_pw_noise_mq", "sampler_pc_noise_mq",
+                "sampler_fw_noise_hq", "sampler_fc_noise_hq", "sampler_pw_noise_hq", "sampler_pc_noise_hq",
+                "sampler_pw_noise_lq_lite", "sampler_fw_noise_lq_lite", "sampler_fc_noise_lq_lite", "sampler_pc_noise_lq_lite",
+                "sampler_pw_noisevol_lq", "sampler_fw_noisevol_lq", "sampler_fc_noisevol_lq", "sampler_pc_noisevol_lq",
+                "sampler_pw_noisevol_hq", "sampler_fw_noisevol_hq", "sampler_fc_noisevol_hq", "sampler_pc_noisevol_hq",
+              ]);
+              const BLOCKED_PRESETS = new Set(["Flexi + Martin - astral projection"]);
+
               const seen = new Map();
               const orderedNames = [];
               for (const [slug, names] of Object.entries(STATION_PRESET_POOLS)) {
                 for (const name of names) {
+                  if (BLOCKED_PRESETS.has(name)) {
+                    throw new Error("Blocked preset included: " + name + " (" + slug + ")");
+                  }
                   if (seen.has(name)) {
                     throw new Error("Duplicate preset across stations: " + name + " (" + seen.get(name) + " & " + slug + ")");
                   }
@@ -121,6 +138,11 @@
                   const shaderLen = (preset.warp ? preset.warp.length : 0) + (preset.comp ? preset.comp.length : 0);
                   if (shaderLen > 4800) {
                     throw new Error("Preset exceeded 4800-char shader limit (" + shaderLen + "): " + name);
+                  }
+                  const shaderSrc = (preset.warp || "") + "\n" + (preset.comp || "");
+                  const extSamplers = (shaderSrc.match(/sampler_[A-Za-z0-9_]+/g) || []).filter((s) => !BUILTIN_SAMPLERS.has(s));
+                  if (extSamplers.length > 0) {
+                    throw new Error("Preset references external texture sampler(s) " + extSamplers.join(",") + ": " + name);
                   }
                   seen.set(name, slug);
                   orderedNames.push(name);
@@ -152,7 +174,7 @@
               writeFileSync(outPath, bundle, "utf8");
               EOF
 
-              printf '%s\n' 'butterchurn@3.0.0-beta.5+curated-120-v1' > "$out/.stamp"
+              printf '%s\n' 'butterchurn@3.0.0-beta.5+curated-210-v2' > "$out/.stamp"
               runHook postInstall
             '';
 

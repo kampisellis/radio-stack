@@ -468,7 +468,7 @@ async function syncFullState({ isInitial = false } = {}) {
 
     if (isInitial && splashScreen && splashText) {
       splashScreen.classList.add('ready');
-      splashText.textContent = '[ CLICK / TAP ANYWHERE TO TUNE IN ]';
+      splashText.textContent = 'click anywhere to tune in.';
     }
   } catch (_) {
     if (isInitial && splashText) {

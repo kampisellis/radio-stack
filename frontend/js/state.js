@@ -7,7 +7,7 @@ const HINT_DISMISSED_KEY = 'radio_station_hint_dismissed_v1';
 const HEX_RE = /^#[0-9a-fA-F]{3,8}$/;
 
 export const state = {
-  siteName: 'radio muega',
+  siteName: 'Radio Muega Remastered',
   mockMode: false,
   totalListeners: 0,
   stations: [],
@@ -145,7 +145,7 @@ export function applyStationTheme(station) {
 }
 
 export function hydrateState(payload) {
-  state.siteName = typeof payload.site_name === 'string' && payload.site_name ? payload.site_name : 'radio muega';
+  state.siteName = typeof payload.site_name === 'string' && payload.site_name ? payload.site_name : 'Radio Muega Remastered';
   state.mockMode = Boolean(payload.mock_mode);
   state.totalListeners = Number(payload.total_listeners) || 0;
 
