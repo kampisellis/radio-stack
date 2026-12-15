@@ -89,7 +89,6 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
   const partyHeadroomEl = document.getElementById('dev-party-headroom');
   const partyHwLatencyEl = document.getElementById('dev-party-hw-latency');
   const partyLatencySrcEl = document.getElementById('dev-party-latency-src');
-  const partyUserOffsetEl = document.getElementById('dev-party-user-offset');
   const partyUnderrunsEl = document.getElementById('dev-party-underruns');
   const partyResyncsEl = document.getElementById('dev-party-resyncs');
   const partySegmentsEl = document.getElementById('dev-party-segments');
@@ -353,15 +352,6 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
     if (partyDacEl) {
       const sr = snap && Number(snap.sampleRate) > 0 ? Math.round(Number(snap.sampleRate)) : 0;
       partyDacEl.textContent = sr > 0 ? `DAC: ${sr} Hz` : 'DAC: -- Hz';
-    }
-
-    const userOffset = snap && Number.isFinite(Number(snap.userCalibMs))
-      ? Math.round(Number(snap.userCalibMs))
-      : tel && Number.isFinite(Number(tel.userCalibMs))
-        ? Math.round(Number(tel.userCalibMs))
-        : 0;
-    if (partyUserOffsetEl) {
-      partyUserOffsetEl.textContent = `${userOffset > 0 ? '+' : ''}${userOffset}ms`;
     }
 
     if (!active || !tel) {

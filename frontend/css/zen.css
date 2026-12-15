@@ -32,10 +32,3 @@ body.zen-active #bottom-status-bar,
 body.zen-active #channel-selector > * {
   pointer-events: none;
 }
-
-/* Never hide audio recovery prompt in Zen Mode so user can tap immediately */
-body.zen-active.party-needs-recovery #bottom-status-bar,
-body.zen-active.party-needs-recovery #party-hud {
-  opacity: 1;
-  pointer-events: auto;
-}

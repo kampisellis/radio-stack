@@ -2,9 +2,13 @@
  * trimmed-mean AudioContext anchor calibration, automatic network/device/tab re-sync,
  * segment fetch loop (410/401/503 resilience), Wake Lock, Worker <-> Worklet zero-copy pipeline. */
 
-const CALIB_STORAGE_KEY = 'radio_party_calib_ms_v1';
-const MIN_CALIB_MS = -500;
-const MAX_CALIB_MS = 1000;
+// Silently clear any legacy persisted manual calibration offset on startup
+try {
+  window.localStorage.removeItem('radio_party_calib_v1');
+  window.localStorage.removeItem('radio_party_calib_ms_v1');
+} catch (_) {
+  // Ignore storage privacy errors
+}
 
 const INITIAL_NTP_PROBES = 8; // 1 cold discarded + 7 warm probes (~600 ms total)
 const INITIAL_NTP_INTERVAL_MS = 85;
@@ -72,25 +76,6 @@ function computeClockJitterMs(probes) {
   return Math.max(0, median(absDevs) * 1.4826);
 }
 
-function loadSavedCalibMs() {
-  try {
-    const raw = window.localStorage.getItem(CALIB_STORAGE_KEY);
-    if (raw === null || raw === '') return 0;
-    const n = Math.round(Number(raw));
-    return Number.isFinite(n) ? clamp(n, MIN_CALIB_MS, MAX_CALIB_MS) : 0;
-  } catch (_) {
-    return 0;
-  }
-}
-
-function saveCalibMs(ms) {
-  try {
-    window.localStorage.setItem(CALIB_STORAGE_KEY, String(ms));
-  } catch (_) {
-    // Ignore storage privacy / quota errors
-  }
-}
-
 function abortableSleep(ms, signal) {
   return new Promise((resolve) => {
     if (signal && signal.aborted) {
@@ -123,9 +108,9 @@ function ensureWorkletModule(audioCtx) {
   return p;
 }
 
-export function createPartyController({ audio, onStateChange, onTelemetry, onError }) {
+export function createPartyController({ audio, onStateChange, onTelemetry, getNormalAudioOptions }) {
   let active = false;
-  let status = 'idle'; // idle | joining | syncing | buffering | playing | reconnecting | error
+  let status = 'idle'; // idle | joining | syncing | buffering | playing | reconnecting
   let statusDetail = '';
   let sessionGen = 0;
 
@@ -151,7 +136,6 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
   let highRttStreak = 0;
   let lastFastReburstMs = 0;
   let fastReburstInFlight = false;
-  let userCalibMs = loadSavedCalibMs();
 
   // Cross-browser AudioContext anchor & latency tracking
   let anchorWindow = []; // Rolling readings: { anchorPerfMs, hwLatencyMs, propLatMs, latencySource }
@@ -168,6 +152,7 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
   let wakeLockSentinel = null;
   let wakeLockState = 'idle'; // idle | active | failed | unsupported
   let lastAudioCtxState = 'none';
+  let gestureResumeHandler = null;
 
   // Audio/Worker/Worklet handles
   let audioCtx = null;
@@ -195,7 +180,6 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
     clockJitterMs: 0,
     hwLatencyMs: 0,
     latencySource: 'fallback',
-    userCalibMs,
     lastSeq: 0,
     segmentsDecoded: 0,
     decodeErrors: 0,
@@ -217,7 +201,6 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
       epochId,
       partyListeners,
       targetDelayMs,
-      userCalibMs,
       clockSynced,
       rttMs: lastRttMs,
       rttMinMs: minRttMs,
@@ -245,16 +228,27 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
     telemetry.clockJitterMs = clockJitterMs;
     telemetry.hwLatencyMs = activeHwLatencyMs;
     telemetry.latencySource = activeLatencySource;
-    telemetry.userCalibMs = userCalibMs;
     if (onTelemetry) {
       onTelemetry({ ...telemetry });
     }
   }
 
-  function emitError(msg) {
-    statusDetail = msg;
-    if (onError) onError(msg);
-    emitState(active ? 'reconnecting' : 'error', msg);
+  function resolveNormalAudioOptions() {
+    if (typeof getNormalAudioOptions === 'function') {
+      const opts = getNormalAudioOptions();
+      if (opts && typeof opts === 'object') return opts;
+    }
+    return { withWebAudio: false, detachForTouch: false };
+  }
+
+  function fallbackToNormalAudio(reason) {
+    console.warn('[party]', reason);
+    const opts = resolveNormalAudioOptions();
+    leave({
+      resumeNormal: true,
+      withWebAudio: Boolean(opts.withWebAudio),
+      detachForTouch: Boolean(opts.detachForTouch),
+    });
   }
 
   function clearTimers() {
@@ -304,17 +298,11 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
       !navigator.wakeLock ||
       typeof navigator.wakeLock.request !== 'function'
     ) {
-      if (wakeLockState !== 'unsupported') {
-        wakeLockState = 'unsupported';
-        emitState(status, statusDetail);
-      }
+      wakeLockState = 'unsupported';
       return;
     }
     if (wakeLockSentinel) {
-      if (wakeLockState !== 'active') {
-        wakeLockState = 'active';
-        emitState(status, statusDetail);
-      }
+      wakeLockState = 'active';
       return;
     }
     try {
@@ -325,20 +313,17 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
       }
       wakeLockSentinel = sentinel;
       wakeLockState = 'active';
-      emitState(status, statusDetail);
       sentinel.addEventListener('release', () => {
         if (wakeLockSentinel === sentinel) {
           wakeLockSentinel = null;
           if (active) {
             wakeLockState = 'failed';
-            emitState(status, statusDetail);
           }
         }
       });
     } catch (_) {
       if (active) {
         wakeLockState = 'failed';
-        emitState(status, statusDetail);
       }
     }
   }
@@ -854,7 +839,6 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
         contextTime: 0,
         serverMonoMs: activeAnchorPerfMs + serverMonoOffsetMs,
         targetDelayMs,
-        userCalibMs,
         snap: snap || status !== 'playing',
       });
     } catch (_) {
@@ -1107,7 +1091,8 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
         }
 
         if (res.status === 403 || res.status === 429) {
-          emitError(`Party stream rejected (${res.status})`);
+          console.warn('[party]', `Party stream rejected (${res.status})`);
+          emitState('reconnecting', `Party stream rejected (${res.status})`);
           const ok = await abortableSleep(Math.max(1500, backoffMs), signal);
           if (!ok) return;
           backoffMs = Math.min(5000, backoffMs * 2);
@@ -1130,9 +1115,41 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
     }
   }
 
+  // --- Silent iOS Interruption Auto-Recovery (0 popups) ---
+
+  function disarmGestureResume() {
+    if (!gestureResumeHandler) return;
+    document.removeEventListener('pointerdown', gestureResumeHandler, true);
+    document.removeEventListener('keydown', gestureResumeHandler, true);
+    gestureResumeHandler = null;
+  }
+
+  function armGestureResume(gen) {
+    if (gestureResumeHandler || !active || gen !== sessionGen) return;
+    const handler = () => {
+      disarmGestureResume();
+      if (!active || gen !== sessionGen) return;
+      acquireWakeLock();
+      // Synchronous AudioContext.resume() + Safari audioSession unlock inside user gesture
+      audio.resumePartyAudioSync().then((running) => {
+        if (!active || gen !== sessionGen) return;
+        if (running) {
+          triggerFastClockReburst(gen, 'gesture-resume', { recalibrateAnchor: true });
+        } else if (audioCtx && (audioCtx.state === 'interrupted' || audioCtx.state === 'suspended')) {
+          armGestureResume(gen);
+        }
+      });
+    };
+    gestureResumeHandler = handler;
+    document.addEventListener('pointerdown', handler, { capture: true, passive: true });
+    document.addEventListener('keydown', handler, { capture: true, passive: true });
+  }
+
   // --- Worker & AudioWorklet Teardown ---
 
   function teardownPipeline() {
+    disarmGestureResume();
+
     if (audioCtx && stateChangeHandler) {
       try {
         audioCtx.removeEventListener('statechange', stateChangeHandler);
@@ -1188,23 +1205,28 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
       }
     }
     lastAudioCtxState = ctx ? ctx.state || 'none' : 'none';
+    if (lastAudioCtxState === 'interrupted' || lastAudioCtxState === 'suspended') {
+      armGestureResume(gen);
+    }
     stateChangeHandler = () => {
       if (!active || gen !== sessionGen || !ctx) return;
       const prev = lastAudioCtxState;
       const next = ctx.state || 'none';
       lastAudioCtxState = next;
 
-      // Notify UI immediately so recovery prompt appears/disappears cleanly
-      emitState(status, statusDetail);
-
       if (next === 'running') {
+        disarmGestureResume();
         if (prev === 'interrupted' || prev === 'suspended') {
           triggerFastClockReburst(gen, 'audio-resume', { recalibrateAnchor: true });
         } else {
           pushClockAnchor({ snap: true, sampleNew: true });
         }
-      } else if ((next === 'interrupted' || next === 'suspended') && !document.hidden) {
-        ctx.resume().catch(() => {});
+      } else if (next === 'interrupted' || next === 'suspended') {
+        // Arm silent one-shot document gesture recovery in case OS requires a tap after interruption
+        armGestureResume(gen);
+        if (!document.hidden) {
+          audio.resumePartyAudioSync();
+        }
       }
     };
     ctx.addEventListener('statechange', stateChangeHandler);
@@ -1251,23 +1273,28 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
     }, RESYNC_INTERVAL_MS);
   }
 
-  // --- Public Lifecycle: enter / switchStation / resumeAudioSync / reconnectAudioSync / leave ---
+  // --- Public Lifecycle: enter / switchStation / leave ---
 
   /**
    * Enters Party Mode for station `slug`.
    * MUST be invoked synchronously inside a user click/tap handler so AudioContext
    * creation & resume() succeed on iOS Safari before any await.
    */
-  function enter(slug, { forceRecreateAudioCtx = false } = {}) {
+  function enter(slug) {
     if (!slug) return Promise.resolve(false);
 
     // 1. Synchronous iOS gesture unlock + Secure Context / AudioWorklet guard (BEFORE any await!)
-    const prep = audio.enterPartyModeSync({ forceRecreate: forceRecreateAudioCtx });
+    const prep = audio.enterPartyModeSync();
     if (!prep || !prep.ok || !prep.context) {
       const reason =
         (prep && prep.reason) || 'Party Mode requires HTTPS (Secure Context) with AudioWorklet support.';
+      console.warn('[party]', reason);
       active = false;
-      emitError(reason);
+      if (!audio.isPlaying()) {
+        const opts = resolveNormalAudioOptions();
+        audio.play(null, { withWebAudio: Boolean(opts.withWebAudio) });
+      }
+      emitState('idle');
       return Promise.resolve(false);
     }
 
@@ -1311,7 +1338,6 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
       clockJitterMs: 0,
       hwLatencyMs: 0,
       latencySource: 'fallback',
-      userCalibMs,
       lastSeq: 0,
       segmentsDecoded: 0,
       decodeErrors: 0,
@@ -1390,7 +1416,6 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
           processorOptions: {
             gen,
             targetDelayMs,
-            userCalibMs,
           },
         });
         workletNode = node;
@@ -1417,8 +1442,7 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
           return false;
         }
         const msg = err && err.message ? err.message : 'Failed to enter Party Mode';
-        leave({ resumeNormal: false, silentError: true });
-        emitError(msg);
+        fallbackToNormalAudio(msg);
         return false;
       }
     })();
@@ -1488,40 +1512,12 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
       if (!active || gen !== sessionGen || (err && err.name === 'AbortError')) {
         return false;
       }
-      emitError(err && err.message ? err.message : 'Station switch failed');
+      fallbackToNormalAudio(err && err.message ? err.message : 'Station switch failed');
       return false;
     }
   }
 
-  /**
-   * Resumes an interrupted/suspended AudioContext synchronously inside a user tap,
-   * re-acquires Wake Lock, and runs a fast clock + output-latency re-calibration burst.
-   */
-  function resumeAudioSync() {
-    if (!active) return Promise.resolve(false);
-    acquireWakeLock();
-    const gen = sessionGen;
-    const p = audio.resumePartyAudioSync();
-    return p.then((running) => {
-      if (!active || gen !== sessionGen) return false;
-      emitState(status, statusDetail);
-      if (running) {
-        triggerFastClockReburst(gen, 'user-resume', { recalibrateAnchor: true, force: true });
-      }
-      return running;
-    });
-  }
-
-  /**
-   * Recreates the Web Audio AudioContext synchronously inside a user tap (e.g. to
-   * recover Android Chrome Bluetooth A2DP routing quirks) and re-locks onto the station.
-   */
-  function reconnectAudioSync() {
-    if (!active || !stationSlug) return Promise.resolve(false);
-    return enter(stationSlug, { forceRecreateAudioCtx: true });
-  }
-
-  function leave({ resumeNormal = true, withWebAudio = false, detachForTouch = false, silentError = false } = {}) {
+  function leave({ resumeNormal = true, withWebAudio = false, detachForTouch = false } = {}) {
     const wasActive = active;
     const leavingSid = sid;
 
@@ -1555,35 +1551,10 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
     telemetry.resamplePpm = 0;
     telemetry.bufferHeadroomMs = 0;
 
-    if (wasActive && !silentError) {
+    if (wasActive) {
       emitState('idle');
     }
     emitTelemetry();
-  }
-
-  // --- Calibration API (immediate clickless application + persisted in localStorage) ---
-
-  function setUserCalibMs(ms) {
-    const clamped = clamp(Math.round(Number(ms) || 0), MIN_CALIB_MS, MAX_CALIB_MS);
-    userCalibMs = clamped;
-    telemetry.userCalibMs = clamped;
-    saveCalibMs(clamped);
-    if (workletNode && active) {
-      try {
-        workletNode.port.postMessage({ type: 'config', userCalibMs, immediate: true });
-      } catch (_) {
-        // Ignore
-      }
-    }
-    if (active) {
-      emitState(status, statusDetail);
-    }
-    emitTelemetry();
-    return userCalibMs;
-  }
-
-  function nudgeUserCalibMs(deltaMs) {
-    return setUserCalibMs(userCalibMs + (Number(deltaMs) || 0));
   }
 
   // --- Wall / Playout Time Getters for Visualizer & Trackbar ---
@@ -1599,7 +1570,7 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
     if (telemetry.playoutMonoMs > 0) {
       return telemetry.playoutMonoMs + wallMinusMono;
     }
-    return performance.now() + serverWallOffsetMs + userCalibMs - targetDelayMs;
+    return performance.now() + serverWallOffsetMs - targetDelayMs;
   }
 
   // --- Automatic Re-Sync Listeners (Tab, Network, Audio Hardware) ---
@@ -1608,10 +1579,13 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
     if (!active) return;
     if (!document.hidden) {
       acquireWakeLock();
-      if (audioCtx && audioCtx.state !== 'running' && audioCtx.state !== 'closed') {
-        audioCtx.resume().catch(() => {});
+      const gen = sessionGen;
+      if (audioCtx && (audioCtx.state === 'interrupted' || audioCtx.state === 'suspended')) {
+        // Attempt silent automatic resume, plus arm one-shot document gesture listener if OS blocks it
+        armGestureResume(gen);
+        audio.resumePartyAudioSync();
       }
-      triggerFastClockReburst(sessionGen, 'visibility', { recalibrateAnchor: true });
+      triggerFastClockReburst(gen, 'visibility', { recalibrateAnchor: true });
     }
   });
 
@@ -1662,12 +1636,7 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onErr
   return {
     enter,
     switchStation,
-    resumeAudioSync,
-    reconnectAudioSync,
     leave,
-    setUserCalibMs,
-    nudgeUserCalibMs,
-    getUserCalibMs: () => userCalibMs,
     isActive: () => active,
     getStatus: () => status,
     getStation: () => stationSlug,

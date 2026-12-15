@@ -6,7 +6,7 @@
     "entries": [
       "Added opt-in Party Mode with on-demand per-station Opus streaming (0 Mbps idle upload), bounded 16s segment ring buffers, and automatic idle teardown.",
       "Built client-side NTP min-RTT clock sync, vendored strict-CSP WASM Opus decoding, zero-allocation AudioWorklet 3-regime PI PLL + 4-point Hermite resampler, and cross-browser output-timestamp latency hardening.",
-      "Added compact terminal Party HUD with live sync badge, Wake Lock indicator, fine-tune offset controls & speaker/Bluetooth presets persisted per device, shareable 1-tap ?party=<slug> deep-links, and iOS/Android audio recovery.",
+      "Zero-config 1-button [ PARTY ] toggle with fully automatic background sync, Screen Wake Lock, silent iOS interruption recovery, and 1-tap ?party=<slug> deep-links.",
       "Synchronized Butterchurn + GPU ASCII preset epochs across Party listeners and added full Party sync telemetry to the hidden Dev Menu (E)."
     ]
   },

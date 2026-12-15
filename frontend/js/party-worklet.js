@@ -37,7 +37,6 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
     const procOpts = (options && options.processorOptions) || {};
     this.gen = Number(procOpts.gen) || 0;
     this.targetDelayMs = Number(procOpts.targetDelayMs) > 0 ? Number(procOpts.targetDelayMs) : 2500;
-    this.userCalibMs = Number.isFinite(Number(procOpts.userCalibMs)) ? Number(procOpts.userCalibMs) : 0;
 
     // Pre-allocated stereo ring buffer (~8s @ 48 kHz = 384,000 samples/ch, 0 GC in process())
     this.ringL = new Float32Array(RING_SAMPLES);
@@ -65,7 +64,6 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
     this.active = true;
     this.piIntegral = 0;
     this.lastReadSegIdx = -1;
-    this.pendingCalibSnap = false;
 
     // Equal-power crossfade state (0 allocations)
     this.xfadeTotal = Math.max(16, Math.round(XFADE_SEC * sampleRate));
@@ -110,7 +108,6 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
     this.inUnderrun = false;
     this.piIntegral = 0;
     this.lastReadSegIdx = -1;
-    this.pendingCalibSnap = false;
     this.xfadeRemaining = 0;
     this.xfadeOldPos = 0;
     this.fadeInRemaining = 0;
@@ -158,23 +155,6 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
       }
       if (typeof msg.targetDelayMs === 'number' && msg.targetDelayMs > 0) {
         this.targetDelayMs = msg.targetDelayMs;
-      }
-      if (typeof msg.userCalibMs === 'number' && Number.isFinite(msg.userCalibMs)) {
-        this.userCalibMs = msg.userCalibMs;
-      }
-      return;
-    }
-
-    if (msg.type === 'config') {
-      if (typeof msg.targetDelayMs === 'number' && msg.targetDelayMs > 0) {
-        this.targetDelayMs = msg.targetDelayMs;
-      }
-      if (typeof msg.userCalibMs === 'number' && Number.isFinite(msg.userCalibMs)) {
-        const prevCalib = this.userCalibMs;
-        this.userCalibMs = msg.userCalibMs;
-        if (msg.immediate && this.started && !this.inUnderrun && Math.abs(this.userCalibMs - prevCalib) >= 1) {
-          this.pendingCalibSnap = true;
-        }
       }
       return;
     }
@@ -407,7 +387,7 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
       return true;
     }
 
-    const speakerServerMonoMs = currentTime * 1000 + this.anchorOffsetMs + this.userCalibMs;
+    const speakerServerMonoMs = currentTime * 1000 + this.anchorOffsetMs;
     const desiredCaptureMs = speakerServerMonoMs - this.targetDelayMs;
 
     // Initial fast-lock placement or underrun recovery: place read head directly at exact fractional target sample
@@ -421,7 +401,6 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
           this.started = true;
           this.inUnderrun = false;
           this.piIntegral = 0;
-          this.pendingCalibSnap = false;
           this.xfadeRemaining = 0;
           this.fadeInRemaining = this.edgeRampTotal;
           this.lastReadSegIdx = this.findSegmentForPos(this.readPos);
@@ -473,28 +452,9 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
 
     let ratio = this.baseRatio;
     let adj = 0;
-    let didManualCalibSnap = false;
-
-    // Immediate clickless crossfade for explicit user fine-tune / preset taps (does not count as drift resync)
-    if (this.pendingCalibSnap) {
-      this.pendingCalibSnap = false;
-      const targetPos = this.findPosForCaptureMs(desiredCaptureMs);
-      if (targetPos >= 0 && this.writePos - targetPos > neededSamples) {
-        this.xfadeOldPos = this.readPos;
-        this.xfadeRemaining = this.xfadeTotal;
-        this.readPos = targetPos;
-        this.piIntegral = 0;
-        this.lastReadSegIdx = this.findSegmentForPos(this.readPos);
-        this.lastErrMs = 0;
-        this.lastResamplePpm = 0;
-        didManualCalibSnap = true;
-      }
-    }
 
     // 3-Regime PI PLL
-    if (didManualCalibSnap) {
-      // Already placed cleanly via 15 ms equal-power crossfade
-    } else if (cursorStale || crossedDiscontinuity || errMs > HARD_RESYNC_MS || errMs < -HARD_RESYNC_MS) {
+    if (cursorStale || crossedDiscontinuity || errMs > HARD_RESYNC_MS || errMs < -HARD_RESYNC_MS) {
       // Regime 3: Hard jump with 15 ms equal-power crossfade
       const targetPos = this.findPosForCaptureMs(desiredCaptureMs);
       if (targetPos >= 0 && this.writePos - targetPos > neededSamples) {

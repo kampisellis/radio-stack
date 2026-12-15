@@ -472,11 +472,9 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   /**
    * Synchronously prepares AudioContext + master GainNode + analysis branch inside a
    * user tap/click handler BEFORE any await (required for iOS Safari gesture unlock).
-   * When forceRecreate is true, tears down any existing AudioContext first (useful
-   * for Android Chrome Bluetooth routing recovery inside a user tap).
    * Never disturbs normal <audio> playback if Secure Context / AudioWorklet is unavailable.
    */
-  function enterPartyModeSync({ forceRecreate = false } = {}) {
+  function enterPartyModeSync() {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) {
       return { ok: false, reason: 'Web Audio API is unavailable in this browser.' };
@@ -495,64 +493,6 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
       }
     } catch (_) {
       // Ignore unsupported audioSession API
-    }
-
-    if (forceRecreate && audioCtx) {
-      const wasMediaBound = webAudioBound;
-      disconnectPartyNodes();
-      if (sourceNode) {
-        try {
-          sourceNode.disconnect();
-        } catch (_) {
-          // Ignore
-        }
-        sourceNode = null;
-      }
-      if (analysisFilterNode) {
-        try {
-          analysisFilterNode.disconnect();
-        } catch (_) {
-          // Ignore
-        }
-        analysisFilterNode = null;
-      }
-      if (analysisGainNode) {
-        try {
-          analysisGainNode.disconnect();
-        } catch (_) {
-          // Ignore
-        }
-        analysisGainNode = null;
-      }
-      if (analyserNode) {
-        try {
-          analyserNode.disconnect();
-        } catch (_) {
-          // Ignore
-        }
-        analyserNode = null;
-      }
-      try {
-        audioCtx.close().catch(() => {});
-      } catch (_) {
-        // Ignore
-      }
-      audioCtx = null;
-      webAudioBound = false;
-      // If <audio> had a permanent MediaElementSource binding to the closed context, replace it cleanly now
-      if (wasMediaBound && audioEl) {
-        const fresh = document.createElement('audio');
-        fresh.id = 'radio';
-        fresh.crossOrigin = 'anonymous';
-        fresh.setAttribute('playsinline', '');
-        fresh.preload = 'none';
-        if (!ios) {
-          fresh.volume = currentVolume;
-        }
-        audioEl.replaceWith(fresh);
-        audioEl = fresh;
-        bindAudioEvents(audioEl);
-      }
     }
 
     let createdFreshCtx = false;

@@ -99,7 +99,6 @@ export function initTrackbar({ audio, onOpenReport, onHeartAdded, getUsername, g
         if (
           target instanceof Element &&
           (target.closest('.panel-body') ||
-            target.closest('#party-hud') ||
             target.closest('#about-page') ||
             target.closest('#report-modal') ||
             target.closest('#dev-menu') ||
