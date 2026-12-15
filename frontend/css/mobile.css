@@ -113,6 +113,10 @@
     top: 90px;
   }
 
+  body.party-mode-active #panels-wrapper {
+    bottom: calc(var(--trackbar-h) + 278px);
+  }
+
   #right-panels {
     width: 100%;
     align-items: stretch;
@@ -195,6 +199,44 @@
     font-size: 11px;
   }
 
+  /* Full-width compact Party HUD cleanly stacked above cover art & listeners bar */
+  #party-hud {
+    position: fixed;
+    left: var(--edge-gap);
+    right: var(--edge-gap);
+    bottom: calc(var(--trackbar-h) + 100px);
+    width: auto;
+    max-width: none;
+    padding: 7px 8px;
+    gap: 6px;
+    font-size: 10px;
+    z-index: 32;
+  }
+
+  .party-hud-btn {
+    height: 26px;
+    padding: 0 5px;
+    font-size: 10px;
+  }
+
+  .party-calib-row {
+    gap: 5px;
+  }
+
+  .party-actions-row {
+    gap: 5px;
+  }
+
+  #party-error-bar {
+    position: fixed;
+    left: var(--edge-gap);
+    right: var(--edge-gap);
+    bottom: calc(var(--trackbar-h) + 100px);
+    max-width: none;
+    font-size: 10px;
+    z-index: 32;
+  }
+
   #trackbar {
     padding: 0 8px;
     gap: 8px;
@@ -267,5 +309,18 @@
 @media (max-width: 480px) {
   #stations-toggle {
     display: none;
+  }
+
+  #current-channel {
+    min-width: 118px;
+    padding: 0 8px;
+    gap: 8px;
+    font-size: 13px;
+  }
+
+  .top-action-btn {
+    padding: 0 5px;
+    font-size: 10px;
+    letter-spacing: 0.01em;
   }
 }

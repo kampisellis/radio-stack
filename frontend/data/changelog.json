@@ -1,5 +1,16 @@
 [
   {
+    "date": "2026-12-15",
+    "version": "v0.6.0",
+    "title": "Opt-In Party Mode — Synchronized Multi-Device Listening",
+    "entries": [
+      "Added opt-in Party Mode with on-demand per-station Opus streaming (0 Mbps idle upload), bounded 16s segment ring buffers, and automatic idle teardown.",
+      "Built client-side NTP min-RTT clock sync, vendored strict-CSP WASM Opus decoding, zero-allocation AudioWorklet 3-regime PI PLL + 4-point Hermite resampler, and cross-browser output-timestamp latency hardening.",
+      "Added compact terminal Party HUD with live sync badge, Wake Lock indicator, fine-tune offset controls & speaker/Bluetooth presets persisted per device, shareable 1-tap ?party=<slug> deep-links, and iOS/Android audio recovery.",
+      "Synchronized Butterchurn + GPU ASCII preset epochs across Party listeners and added full Party sync telemetry to the hidden Dev Menu (E)."
+    ]
+  },
+  {
     "date": "2026-12-13",
     "version": "v0.5.0",
     "title": "GPU WebGL2 ASCII, Beat-Synced Pools & Cover Zoom",

@@ -1,6 +1,6 @@
 /* main.js — application entrypoint wiring state, SSE, audio, Butterchurn WASM + ASCII visualizer, Zen Mode, Dev Menu, and UI */
 
-import { getSettings, subscribeSettings } from './settings.js';
+import { getSettings, subscribeSettings, isTouchDevice } from './settings.js';
 import {
   state,
   fetchState,
@@ -22,6 +22,7 @@ import {
 } from './state.js';
 import { createSSEClient } from './sse.js';
 import { createAudioEngine } from './audio.js';
+import { createPartyController } from './party.js';
 import { createVisualizer, getStationVisualProfile } from './visualizer.js';
 import { createZenController } from './zen.js';
 import { initDevMenu } from './dev.js';
@@ -35,6 +36,21 @@ const currentChannelBtn = document.getElementById('current-channel');
 const currentChannelName = document.getElementById('current-channel-name');
 const channelDropdown = document.getElementById('channel-dropdown');
 const tutorialTooltip = document.getElementById('tutorial-tooltip');
+const partyToggleBtn = document.getElementById('party-toggle');
+const partyHud = document.getElementById('party-hud');
+const partyStatusBadge = document.getElementById('party-status-badge');
+const partyWakeLockBadge = document.getElementById('party-wakelock-badge');
+const partyExitBtn = document.getElementById('party-exit-btn');
+const partyRecoveryRow = document.getElementById('party-recovery-row');
+const partyResumeBtn = document.getElementById('party-resume-btn');
+const partyReconnectBtn = document.getElementById('party-reconnect-btn');
+const partyOffsetReadout = document.getElementById('party-offset-readout');
+const partyPresetSpeakerBtn = document.getElementById('party-preset-speaker');
+const partyPresetBtBtn = document.getElementById('party-preset-bt');
+const partyShareBtn = document.getElementById('party-share-btn');
+const partyAudioResetBtn = document.getElementById('party-audio-reset-btn');
+const partyErrorBar = document.getElementById('party-error-bar');
+const partyNudgeBtns = partyHud ? Array.from(partyHud.querySelectorAll('.party-nudge-btn')) : [];
 
 const splashScreen = document.getElementById('splash-screen');
 const splashTitle = document.getElementById('splash-title');
@@ -62,6 +78,16 @@ const audioSlot = document.getElementById('audio-slot');
 
 let splashDismissed = false;
 let devMenu = null;
+let partyErrorTimer = null;
+let partyShareTimer = null;
+let partyHudHover = false;
+let partyHudHoldUntil = 0;
+
+// Optional deep-link ?party=<slug> (or ?party) arms Party Mode on the splash unlock gesture
+const urlParams = new URLSearchParams(window.location.search);
+let pendingPartyAutoJoin = urlParams.has('party');
+const requestedPartySlug = (urlParams.get('party') || '').trim().toLowerCase();
+const touchDevice = isTouchDevice();
 
 const visualizer = createVisualizer({
   canvasEl,
@@ -94,6 +120,309 @@ const audio = createAudioEngine({
   },
 });
 
+function clearPartyErrorTimer() {
+  if (partyErrorTimer !== null) {
+    window.clearTimeout(partyErrorTimer);
+    partyErrorTimer = null;
+  }
+}
+
+function formatOffsetMs(ms) {
+  const n = Math.round(Number(ms) || 0);
+  return `${n > 0 ? '+' : ''}${n}ms`;
+}
+
+function renderPartyUI(snap, tel) {
+  const isOn = Boolean(snap && snap.active);
+  if (partyToggleBtn) {
+    partyToggleBtn.classList.toggle('party-active', isOn);
+    partyToggleBtn.setAttribute('aria-pressed', String(isOn));
+    partyToggleBtn.textContent = isOn ? '[ PARTY: ON ]' : '[ PARTY ]';
+  }
+  document.body.classList.toggle('party-mode-active', isOn);
+
+  const t = tel || (snap && snap.telemetry) || party.getTelemetry();
+  if (devMenu) {
+    devMenu.updatePartyTelemetry(snap || party.getStateSnapshot(), t);
+  }
+
+  if (!isOn) {
+    if (partyHud) partyHud.hidden = true;
+    document.body.classList.remove('party-needs-recovery');
+    if (partyErrorBar) {
+      if (snap && snap.status === 'error') {
+        partyErrorBar.textContent = `PARTY: ${snap.detail || 'unavailable'}`;
+        partyErrorBar.hidden = false;
+      } else {
+        partyErrorBar.hidden = true;
+        partyErrorBar.textContent = '';
+      }
+    }
+    return;
+  }
+
+  if (partyErrorBar) {
+    partyErrorBar.hidden = true;
+    partyErrorBar.textContent = '';
+  }
+
+  if (!partyHud) return;
+  partyHud.hidden = false;
+
+  const ctxState = snap.audioContextState || 'none';
+  const needsRecovery = ctxState === 'interrupted' || ctxState === 'suspended';
+  document.body.classList.toggle('party-needs-recovery', needsRecovery);
+
+  if (partyRecoveryRow) {
+    partyRecoveryRow.hidden = !needsRecovery;
+  }
+  if (partyAudioResetBtn) {
+    partyAudioResetBtn.hidden = needsRecovery;
+  }
+
+  if (partyStatusBadge) {
+    const isResync = Boolean(snap.resyncing || snap.status === 'reconnecting');
+    partyStatusBadge.classList.remove('is-pending', 'is-resyncing');
+    if (needsRecovery) {
+      partyStatusBadge.textContent = 'AUDIO PAUSED';
+      partyStatusBadge.classList.add('is-resyncing');
+    } else if (isResync) {
+      partyStatusBadge.textContent = 'RESYNCING';
+      partyStatusBadge.classList.add('is-resyncing');
+    } else if (snap.status === 'playing' && t) {
+      const absErr = Math.abs(Number(t.pllErrMs) || 0);
+      partyStatusBadge.textContent = `SYNC ±${absErr.toFixed(1)} ms`;
+    } else {
+      partyStatusBadge.textContent = 'CONNECTING';
+      partyStatusBadge.classList.add('is-pending');
+    }
+  }
+
+  if (partyWakeLockBadge) {
+    const awake = snap.wakeLockState === 'active';
+    partyWakeLockBadge.textContent = awake ? 'AWAKE' : 'LOCK OFF';
+    partyWakeLockBadge.classList.toggle('is-awake', awake);
+  }
+
+  const calib = Number.isFinite(Number(snap.userCalibMs)) ? Math.round(Number(snap.userCalibMs)) : party.getUserCalibMs();
+  if (partyOffsetReadout) {
+    partyOffsetReadout.textContent = `OFFSET: ${formatOffsetMs(calib)}`;
+  }
+  if (partyPresetSpeakerBtn) {
+    partyPresetSpeakerBtn.classList.toggle('active', calib === 0);
+    partyPresetSpeakerBtn.setAttribute('aria-pressed', String(calib === 0));
+  }
+  if (partyPresetBtBtn) {
+    partyPresetBtBtn.classList.toggle('active', calib === 180);
+    partyPresetBtBtn.setAttribute('aria-pressed', String(calib === 180));
+  }
+}
+
+const party = createPartyController({
+  audio,
+  onStateChange: (snap) => {
+    if (snap.status !== 'error') {
+      clearPartyErrorTimer();
+    }
+    if (snap.active) {
+      if (snap.status === 'playing') {
+        audio.setPartyPlaybackStatus('playing');
+      } else if (snap.status === 'reconnecting') {
+        audio.setPartyPlaybackStatus('reconnecting');
+      } else {
+        audio.setPartyPlaybackStatus('connecting');
+      }
+      visualizer.setPartyClock(snap.clockSynced ? () => party.getServerWallMs() : null);
+    } else {
+      visualizer.setPartyClock(null);
+    }
+    renderPartyUI(snap);
+    trackbar.updateProgress();
+  },
+  onTelemetry: (tel) => {
+    renderPartyUI(party.getStateSnapshot(), tel);
+  },
+  onError: (msg) => {
+    clearPartyErrorTimer();
+    renderPartyUI({ active: party.isActive(), status: 'error', detail: msg });
+    if (!party.isActive()) {
+      partyErrorTimer = window.setTimeout(() => {
+        partyErrorTimer = null;
+        if (!party.isActive()) {
+          renderPartyUI({ active: false, status: 'idle' });
+        }
+      }, 6500);
+    }
+  },
+});
+
+function enterPartyMode(slugOverride) {
+  const st = slugOverride ? state.stationsBySlug.get(slugOverride) : getCurrentStation();
+  if (!st) return false;
+  audio.setMount(st.mount);
+  // Synchronous call directly inside user click/tap gesture for iOS AudioContext unlock
+  return party.enter(st.slug);
+}
+
+function exitPartyMode({ resumeNormal = true } = {}) {
+  const withWebAudio = getSettings().visualizer;
+  const detachForTouch = touchDevice && !withWebAudio;
+  visualizer.setPartyClock(null);
+  party.leave({
+    resumeNormal,
+    withWebAudio,
+    detachForTouch,
+  });
+}
+
+function handlePlayPauseToggle() {
+  if (party.isActive()) {
+    exitPartyMode({ resumeNormal: false });
+    return;
+  }
+  audio.togglePlay({ withWebAudio: getSettings().visualizer });
+}
+
+if (partyToggleBtn) {
+  partyToggleBtn.addEventListener('click', () => {
+    if (!state.loaded) return;
+    if (!splashDismissed) {
+      splashDismissed = true;
+      pendingPartyAutoJoin = false;
+      visualizer.setActive(true);
+      zen.wake();
+      if (splashScreen) {
+        splashScreen.classList.add('dismissed');
+        window.setTimeout(() => {
+          splashScreen.hidden = true;
+        }, 300);
+      }
+    }
+    if (party.isActive()) {
+      exitPartyMode({ resumeNormal: true });
+    } else {
+      enterPartyMode();
+    }
+  });
+}
+
+function holdPartyHudInteraction() {
+  partyHudHoldUntil = performance.now() + 4000;
+  if (typeof zen !== 'undefined' && zen) {
+    zen.wake();
+  }
+}
+
+if (partyHud) {
+  partyHud.addEventListener('pointerenter', () => {
+    partyHudHover = true;
+  });
+  partyHud.addEventListener('pointerleave', () => {
+    partyHudHover = false;
+  });
+  partyHud.addEventListener('pointerdown', holdPartyHudInteraction, { passive: true });
+}
+
+if (partyExitBtn) {
+  partyExitBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    holdPartyHudInteraction();
+    exitPartyMode({ resumeNormal: true });
+  });
+}
+
+if (partyResumeBtn) {
+  partyResumeBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    holdPartyHudInteraction();
+    // Synchronous call inside user tap for iOS Safari / Android Chrome AudioContext unlock
+    party.resumeAudioSync();
+  });
+}
+
+function handlePartyReconnectClick(ev) {
+  ev.stopPropagation();
+  holdPartyHudInteraction();
+  // Synchronous AudioContext recreate inside user tap (fixes Android Bluetooth A2DP routing quirk)
+  party.reconnectAudioSync();
+}
+
+if (partyReconnectBtn) {
+  partyReconnectBtn.addEventListener('click', handlePartyReconnectClick);
+}
+if (partyAudioResetBtn) {
+  partyAudioResetBtn.addEventListener('click', handlePartyReconnectClick);
+}
+
+for (const btn of partyNudgeBtns) {
+  btn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    holdPartyHudInteraction();
+    const delta = Number(btn.dataset.nudge) || 0;
+    party.nudgeUserCalibMs(delta);
+  });
+}
+
+function bindPresetBtn(btn) {
+  if (!btn) return;
+  btn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    holdPartyHudInteraction();
+    const val = Number(btn.dataset.preset) || 0;
+    party.setUserCalibMs(val);
+  });
+}
+bindPresetBtn(partyPresetSpeakerBtn);
+bindPresetBtn(partyPresetBtBtn);
+
+async function copyTextWithFallback(text) {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (_) {
+    // Fall back to execCommand below when Clipboard API is unavailable or denied
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.className = 'sr-only-copy';
+    ta.setAttribute('readonly', '');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.focus({ preventScroll: true });
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = Boolean(document.execCommand('copy'));
+    ta.remove();
+    return ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+if (partyShareBtn) {
+  partyShareBtn.addEventListener('click', async (ev) => {
+    ev.stopPropagation();
+    holdPartyHudInteraction();
+    const st = getCurrentStation();
+    const slug = party.getStation() || (st ? st.slug : state.currentSlug) || 'riot';
+    const shareUrl = `${window.location.origin}/?party=${encodeURIComponent(slug)}`;
+    const copied = await copyTextWithFallback(shareUrl);
+    if (copied) {
+      partyShareBtn.textContent = '[ COPIED ]';
+      partyShareBtn.classList.add('flash-ok');
+      if (partyShareTimer !== null) window.clearTimeout(partyShareTimer);
+      partyShareTimer = window.setTimeout(() => {
+        partyShareTimer = null;
+        partyShareBtn.textContent = '[ COPY PARTY LINK ]';
+        partyShareBtn.classList.remove('flash-ok');
+      }, 1500);
+    }
+  });
+}
+
 const panels = initPanels({});
 const reportModal = initReportModal();
 const trackbar = initTrackbar({
@@ -101,12 +430,18 @@ const trackbar = initTrackbar({
   onOpenReport: () => reportModal.open(),
   onHeartAdded: (heart) => panels.prependHeartDOM(heart),
   getUsername: () => panels.getUsernameInput(),
+  getPlayoutWallMs: () => (party.isActive() ? party.getPlayoutWallMs() : null),
+  onTogglePlay: handlePlayPauseToggle,
 });
 
 const aboutModal = initAboutModal({
   onSelectStation: (slug) => selectStation(slug, { userInitiated: true }),
   onVisualizerToggle: (enabled) => {
     visualizer.setEnabled(enabled);
+    if (party.isActive()) {
+      // Keep Party Mode AudioContext alive; only toggle Butterchurn rendering loop
+      return;
+    }
     if (enabled) {
       // Called synchronously inside user click/change gesture
       audio.attachWebAudioSync();
@@ -128,6 +463,7 @@ devMenu = initDevMenu({
   },
 });
 devMenu.updateRendererStatus(visualizer.getRendererState());
+devMenu.updatePartyTelemetry(party.getStateSnapshot(), party.getTelemetry());
 
 const zen = createZenController({
   isBlocked: () =>
@@ -136,6 +472,10 @@ const zen = createZenController({
     reportModal.isOpen() ||
     devMenu.isOpen() ||
     panels.isCoverLightboxOpen() ||
+    partyHudHover ||
+    performance.now() < partyHudHoldUntil ||
+    document.body.classList.contains('party-needs-recovery') ||
+    Boolean(partyHud && !partyHud.hidden && partyHud.contains(document.activeElement)) ||
     Boolean(channelSelector && channelSelector.classList.contains('open')),
 });
 
@@ -326,6 +666,8 @@ function isBackgroundToggleTarget(target) {
     target.closest('#top-actions') ||
     target.closest('.panel') ||
     target.closest('#bottom-status-bar') ||
+    target.closest('#party-hud') ||
+    target.closest('#party-error-bar') ||
     target.closest('#cover-container') ||
     target.closest('#cover-lightbox') ||
     target.closest('#trackbar') ||
@@ -362,7 +704,7 @@ document.addEventListener('click', (ev) => {
   if (sel && sel.length > 0) return;
 
   if (isBackgroundToggleTarget(ev.target)) {
-    audio.togglePlay({ withWebAudio: getSettings().visualizer });
+    handlePlayPauseToggle();
   }
 });
 
@@ -415,9 +757,14 @@ function selectStation(slug, { userInitiated = false } = {}) {
 
   const st = getCurrentStation();
   if (st && splashDismissed) {
-    const withWebAudio = getSettings().visualizer;
-    if (changed || !audio.isPlaying()) {
-      audio.play(st.mount, { withWebAudio });
+    if (party.isActive()) {
+      audio.setMount(st.mount);
+      party.switchStation(st.slug);
+    } else {
+      const withWebAudio = getSettings().visualizer;
+      if (changed || !audio.isPlaying()) {
+        audio.play(st.mount, { withWebAudio });
+      }
     }
   }
 }
@@ -429,9 +776,14 @@ function unlockFromSplash() {
 
   const st = getCurrentStation();
   if (st) {
-    const withWebAudio = getSettings().visualizer;
-    // Synchronous call inside click/tap handler unlocks audio + lazy Web Audio on iOS Safari
-    audio.play(st.mount, { withWebAudio });
+    if (pendingPartyAutoJoin) {
+      pendingPartyAutoJoin = false;
+      enterPartyMode(st.slug);
+    } else {
+      const withWebAudio = getSettings().visualizer;
+      // Synchronous call inside click/tap handler unlocks audio + lazy Web Audio on iOS Safari
+      audio.play(st.mount, { withWebAudio });
+    }
     visualizer.announceTrack(st, st.now_playing, { force: true });
   }
 
@@ -462,6 +814,10 @@ async function syncFullState({ isInitial = false } = {}) {
   try {
     const data = await fetchState();
     hydrateState(data);
+    if (isInitial && pendingPartyAutoJoin && requestedPartySlug && state.stationsBySlug.has(requestedPartySlug)) {
+      state.currentSlug = requestedPartySlug;
+      saveStationSlug(requestedPartySlug);
+    }
     renderSiteBranding();
     renderCurrentStationUI({ announce: !isInitial });
     panels.renderChat();
@@ -469,7 +825,14 @@ async function syncFullState({ isInitial = false } = {}) {
 
     if (isInitial && splashScreen && splashText) {
       splashScreen.classList.add('ready');
-      splashText.textContent = 'click anywhere to tune in.';
+      const activeSt = getCurrentStation();
+      if (pendingPartyAutoJoin && activeSt) {
+        splashScreen.classList.add('party-splash');
+        splashText.textContent = `tap anywhere to join party — ${activeSt.slug}`;
+      } else {
+        splashScreen.classList.remove('party-splash');
+        splashText.textContent = 'click anywhere to tune in.';
+      }
     }
   } catch (_) {
     if (isInitial && splashText) {
@@ -478,6 +841,29 @@ async function syncFullState({ isInitial = false } = {}) {
     }
   }
 }
+
+// Read-only / testing hook for Party Mode diagnostics & Gate 2 verification
+window.__RADIO_PARTY__ = {
+  getState: () => party.getStateSnapshot(),
+  getTelemetry: () => party.getTelemetry(),
+  getServerWallMs: () => party.getServerWallMs(),
+  getPlayoutWallMs: () => party.getPlayoutWallMs(),
+  getVisualizerState: () => visualizer.getRendererState(),
+  getAudioStatus: () => ({
+    status: audio.getStatus(),
+    isPlaying: audio.isPlaying(),
+    isPartyMode: audio.isPartyMode(),
+    sampleRate: audio.getAudioContext() ? audio.getAudioContext().sampleRate : 0,
+    contextState: audio.getAudioContext() ? audio.getAudioContext().state : 'none',
+  }),
+  setUserCalibMs: (ms) => party.setUserCalibMs(ms),
+  nudgeUserCalibMs: (delta) => party.nudgeUserCalibMs(delta),
+  resumeAudioSync: () => party.resumeAudioSync(),
+  reconnectAudioSync: () => party.reconnectAudioSync(),
+  enter: (slug) => enterPartyMode(slug),
+  leave: (opts) => exitPartyMode(opts),
+  switchStation: (slug) => selectStation(slug, { userInitiated: true }),
+};
 
 async function bootstrap() {
   await syncFullState({ isInitial: true });

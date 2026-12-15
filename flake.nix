@@ -58,6 +58,107 @@
             hash = "sha512-TbQLUPvGOYMZAtWKoCmBtludh9aQZ6NaMGQU4lvPeadBPy3Du3yNmwBjlTMLP5c5mRWElxQPjTL1PtR7FZK3OQ==";
           };
 
+          opusDecoderSrc = pkgs.fetchurl {
+            url = "https://registry.npmjs.org/opus-decoder/-/opus-decoder-0.7.12.tgz";
+            hash = "sha512-6zpHFDi/MhYvMwyYiuJPqJ2lcRkfm7wHblSvT3lUtx/kLvHkunoe/rhTn1dLKxqVGLeQj3gQi7CnR0N2p3RuOg==";
+          };
+
+          opus-decoder-vendor = pkgs.stdenvNoCC.mkDerivation {
+            pname = "opus-decoder-vendor";
+            version = "0.7.12";
+
+            dontUnpack = true;
+            dontBuild = true;
+
+            nativeBuildInputs = [ pkgs.nodejs-slim ];
+
+            installPhase = ''
+              runHook preInstall
+              mkdir -p "$out" tmp/opus
+              tar -xzf "${opusDecoderSrc}" -C tmp/opus
+
+              # Convert pinned UMD bundle into a strict-CSP, Worker-safe ES Module exporting OpusDecoder only:
+              # - strip missing sourceMappingURL comment
+              # - strip OpusDecoderWebWorker + WASMAudioDecoderWorker (removes blob: URL / Worker references
+              #   and prevents ReferenceError/TypeError in WorkerGlobalScopes where self.Worker is undefined)
+              # - verify 0 eval / new Function / Blob / createObjectURL / Worker / importScripts
+              # - empirically instantiate OpusDecoder WASM in Node before installing
+              node --input-type=module - "tmp/opus/package/dist/opus-decoder.min.js" "$out/opus-decoder.min.js" <<'EOF'
+              import { readFileSync, writeFileSync } from "node:fs";
+              import { pathToFileURL } from "node:url";
+
+              const [inPath, outPath] = process.argv.slice(2);
+              let code = readFileSync(inPath, "utf8")
+                .replace(/^\/\/# sourceMappingURL=.*$/gm, "")
+                .trim();
+
+              const umdHead = "var i,t;i=this,t=function(i,t){";
+              if (!code.includes(umdHead)) {
+                throw new Error("Expected opus-decoder UMD header anchor not found");
+              }
+              code = code.replace(umdHead, "const __opusExports = {};\n(function(i){");
+
+              const workerStart = "class h extends((()=>globalThis.Worker||t)()){";
+              const workerEnd = 'const r=(i,t)=>{Object.defineProperty(i,"name",{value:t})};';
+              const wsIdx = code.indexOf(workerStart);
+              const weIdx = code.indexOf(workerEnd);
+              if (wsIdx === -1 || weIdx === -1 || weIdx <= wsIdx) {
+                throw new Error("Expected opus-decoder WebWorker base class anchors not found");
+              }
+              code = code.slice(0, wsIdx) + code.slice(weIdx);
+
+              const umdTail =
+                'class o extends h{constructor(i){super(i,"opus-decoder",M,n)}async decodeFrame(i){return this.X("decodeFrame",i)}async decodeFrames(i){return this.X("decodeFrames",i)}}r(M,"OpusDecoder"),r(o,"OpusDecoderWebWorker"),i.OpusDecoder=M,i.OpusDecoderWebWorker=o},"object"==typeof exports&&"undefined"!=typeof module?t(exports,require("@eshaz/web-worker")):"function"==typeof define&&define.amd?define(["exports","@eshaz/web-worker"],t):t((i="undefined"!=typeof globalThis?globalThis:i||self)["opus-decoder"]={},i.Worker);';
+              if (!code.endsWith(umdTail)) {
+                throw new Error("Expected opus-decoder UMD tail anchor not found");
+              }
+              code =
+                code.slice(0, -umdTail.length) +
+                'r(M,"OpusDecoder"),i.OpusDecoder=M;})(__opusExports);\n' +
+                "export const OpusDecoder = __opusExports.OpusDecoder;\n" +
+                "export default OpusDecoder;\n";
+
+              const forbidden = [
+                /\beval\s*\(/,
+                /\bnew\s+Function\b/,
+                /\bcreateObjectURL\b/,
+                /\bnew\s+Blob\b/,
+                /\bnew\s+Worker\b/,
+                /\bimportScripts\b/,
+                /sourceMappingURL/,
+              ];
+              for (const re of forbidden) {
+                if (re.test(code)) {
+                  throw new Error("Forbidden CSP pattern found in vendored opus-decoder: " + re);
+                }
+              }
+
+              writeFileSync(outPath, code, "utf8");
+
+              // Empirical WASM instantiation verification
+              const mod = await import(pathToFileURL(outPath).href);
+              if (typeof mod.OpusDecoder !== "function") {
+                throw new Error("OpusDecoder export missing or not a constructor");
+              }
+              const dec = new mod.OpusDecoder({ sampleRate: 48000, channels: 2 });
+              await dec.ready;
+              if (typeof dec.decodeFrames !== "function" || typeof dec.reset !== "function") {
+                throw new Error("OpusDecoder instance missing expected methods");
+              }
+              dec.free();
+              EOF
+
+              printf '%s\n' 'opus-decoder@0.7.12-esm-v1' > "$out/.opus-stamp"
+              runHook postInstall
+            '';
+
+            meta = with pkgs.lib; {
+              description = "Pinned strict-CSP ESM WASM Opus decoder (libopus)";
+              license = licenses.mit;
+              platforms = platforms.all;
+            };
+          };
+
           butterchurn-vendor = pkgs.stdenvNoCC.mkDerivation {
             pname = "butterchurn-vendor";
             version = "3.0.0-beta.5";
@@ -234,7 +335,8 @@
               rm -rf "$out/vendor"
               mkdir -p "$out/vendor"
               cp -r "${butterchurn-vendor}/." "$out/vendor/"
-              rm -f "$out/vendor/.stamp"
+              cp -r "${opus-decoder-vendor}/." "$out/vendor/"
+              rm -f "$out/vendor/.stamp" "$out/vendor/.opus-stamp"
               runHook postInstall
             '';
 
@@ -245,7 +347,12 @@
           };
         in
         {
-          inherit radio-api radio-frontend butterchurn-vendor;
+          inherit
+            radio-api
+            radio-frontend
+            butterchurn-vendor
+            opus-decoder-vendor
+            ;
           default = radio-api;
         }
       );
@@ -254,6 +361,7 @@
         { pkgs, ... }:
         let
           vendorPkg = self.packages.${pkgs.stdenv.hostPlatform.system}.butterchurn-vendor;
+          opusVendorPkg = self.packages.${pkgs.stdenv.hostPlatform.system}.opus-decoder-vendor;
         in
         {
           default = pkgs.mkShell {
@@ -264,13 +372,19 @@
               nixfmt
             ];
             shellHook = ''
-              if [ -d frontend ] && ! cmp -s "${vendorPkg}/.stamp" frontend/vendor/.stamp 2>/dev/null; then
+              if [ -d frontend ]; then
                 mkdir -p frontend/vendor
-                cp -f "${vendorPkg}/butterchurn.min.js" frontend/vendor/butterchurn.min.js
-                cp -f "${vendorPkg}/isSupported.min.js" frontend/vendor/isSupported.min.js
-                cp -f "${vendorPkg}/butterchurn-presets.min.js" frontend/vendor/butterchurn-presets.min.js
-                cp -f "${vendorPkg}/.stamp" frontend/vendor/.stamp
-                chmod 0644 frontend/vendor/* frontend/vendor/.stamp
+                if ! cmp -s "${vendorPkg}/.stamp" frontend/vendor/.stamp 2>/dev/null; then
+                  cp -f "${vendorPkg}/butterchurn.min.js" frontend/vendor/butterchurn.min.js
+                  cp -f "${vendorPkg}/isSupported.min.js" frontend/vendor/isSupported.min.js
+                  cp -f "${vendorPkg}/butterchurn-presets.min.js" frontend/vendor/butterchurn-presets.min.js
+                  cp -f "${vendorPkg}/.stamp" frontend/vendor/.stamp
+                fi
+                if ! cmp -s "${opusVendorPkg}/.opus-stamp" frontend/vendor/.opus-stamp 2>/dev/null; then
+                  cp -f "${opusVendorPkg}/opus-decoder.min.js" frontend/vendor/opus-decoder.min.js
+                  cp -f "${opusVendorPkg}/.opus-stamp" frontend/vendor/.opus-stamp
+                fi
+                chmod 0644 frontend/vendor/* frontend/vendor/.stamp frontend/vendor/.opus-stamp 2>/dev/null || true
               fi
             '';
           };

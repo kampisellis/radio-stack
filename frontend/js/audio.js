@@ -27,6 +27,11 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   let currentAnalysisGain = 0.56;
   let currentAnalysisEQ = { type: 'lowshelf', frequency: 120, Q: 0.8, gain: 3.5 };
 
+  // Opt-in Party Mode Web Audio nodes (AudioWorklet -> masterGain + analysisFilterNode)
+  let partyMode = false;
+  let partyMasterGain = null;
+  let partyWorkletNode = null;
+
   const ios = isIOSSafari();
 
   function setStatus(next) {
@@ -115,19 +120,19 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
 
   function bindAudioEvents(el) {
     el.addEventListener('playing', () => {
-      if (el !== audioEl) return;
+      if (el !== audioEl || partyMode) return;
       reconnectAttempt = 0;
       clearTimers();
       setStatus('playing');
     });
 
     el.addEventListener('timeupdate', () => {
-      if (el !== audioEl) return;
+      if (el !== audioEl || partyMode) return;
       if (status === 'playing') clearStallWatchdog();
     });
 
     el.addEventListener('waiting', () => {
-      if (el !== audioEl || !shouldPlay || isSwitching) return;
+      if (el !== audioEl || partyMode || !shouldPlay || isSwitching) return;
       if (status !== 'reconnecting') {
         setStatus('connecting');
         armSignalLostGrace();
@@ -136,23 +141,23 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     });
 
     el.addEventListener('stalled', () => {
-      if (el !== audioEl || !shouldPlay || isSwitching) return;
+      if (el !== audioEl || partyMode || !shouldPlay || isSwitching) return;
       armSignalLostGrace();
       armStallWatchdog();
     });
 
     el.addEventListener('ended', () => {
-      if (el !== audioEl || !shouldPlay || isSwitching) return;
+      if (el !== audioEl || partyMode || !shouldPlay || isSwitching) return;
       scheduleReconnect({ quiet: true });
     });
 
     el.addEventListener('error', () => {
-      if (el !== audioEl || !shouldPlay || isSwitching) return;
+      if (el !== audioEl || partyMode || !shouldPlay || isSwitching) return;
       scheduleReconnect({ quiet: true });
     });
 
     el.addEventListener('pause', () => {
-      if (el !== audioEl || isSwitching) return;
+      if (el !== audioEl || partyMode || isSwitching) return;
       // Handle external pause (OS lock screen / Bluetooth headset)
       if (!shouldPlay) {
         setStatus('paused');
@@ -169,7 +174,7 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   }
 
   function startStream(mount, { preserveGrace = false } = {}) {
-    if (!audioEl || !mount) return;
+    if (!audioEl || !mount || partyMode) return;
     streamGen += 1;
     const gen = streamGen;
     clearTimers({ keepSignalGrace: preserveGrace });
@@ -445,15 +450,297 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
 
   initMediaSession();
 
+  function disconnectPartyNodes() {
+    if (partyWorkletNode) {
+      try {
+        partyWorkletNode.disconnect();
+      } catch (_) {
+        // Ignore
+      }
+      partyWorkletNode = null;
+    }
+    if (partyMasterGain) {
+      try {
+        partyMasterGain.disconnect();
+      } catch (_) {
+        // Ignore
+      }
+      partyMasterGain = null;
+    }
+  }
+
+  /**
+   * Synchronously prepares AudioContext + master GainNode + analysis branch inside a
+   * user tap/click handler BEFORE any await (required for iOS Safari gesture unlock).
+   * When forceRecreate is true, tears down any existing AudioContext first (useful
+   * for Android Chrome Bluetooth routing recovery inside a user tap).
+   * Never disturbs normal <audio> playback if Secure Context / AudioWorklet is unavailable.
+   */
+  function enterPartyModeSync({ forceRecreate = false } = {}) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) {
+      return { ok: false, reason: 'Web Audio API is unavailable in this browser.' };
+    }
+    if (typeof window.AudioWorkletNode !== 'function') {
+      return {
+        ok: false,
+        reason: 'Party Mode requires HTTPS (Secure Context) with AudioWorklet support.',
+      };
+    }
+
+    // Safari 17+: bypass hardware mute switch for Web Audio playback
+    try {
+      if (navigator.audioSession && 'type' in navigator.audioSession) {
+        navigator.audioSession.type = 'playback';
+      }
+    } catch (_) {
+      // Ignore unsupported audioSession API
+    }
+
+    if (forceRecreate && audioCtx) {
+      const wasMediaBound = webAudioBound;
+      disconnectPartyNodes();
+      if (sourceNode) {
+        try {
+          sourceNode.disconnect();
+        } catch (_) {
+          // Ignore
+        }
+        sourceNode = null;
+      }
+      if (analysisFilterNode) {
+        try {
+          analysisFilterNode.disconnect();
+        } catch (_) {
+          // Ignore
+        }
+        analysisFilterNode = null;
+      }
+      if (analysisGainNode) {
+        try {
+          analysisGainNode.disconnect();
+        } catch (_) {
+          // Ignore
+        }
+        analysisGainNode = null;
+      }
+      if (analyserNode) {
+        try {
+          analyserNode.disconnect();
+        } catch (_) {
+          // Ignore
+        }
+        analyserNode = null;
+      }
+      try {
+        audioCtx.close().catch(() => {});
+      } catch (_) {
+        // Ignore
+      }
+      audioCtx = null;
+      webAudioBound = false;
+      // If <audio> had a permanent MediaElementSource binding to the closed context, replace it cleanly now
+      if (wasMediaBound && audioEl) {
+        const fresh = document.createElement('audio');
+        fresh.id = 'radio';
+        fresh.crossOrigin = 'anonymous';
+        fresh.setAttribute('playsinline', '');
+        fresh.preload = 'none';
+        if (!ios) {
+          fresh.volume = currentVolume;
+        }
+        audioEl.replaceWith(fresh);
+        audioEl = fresh;
+        bindAudioEvents(audioEl);
+      }
+    }
+
+    let createdFreshCtx = false;
+    if (!audioCtx || audioCtx.state === 'closed') {
+      try {
+        audioCtx = new Ctx();
+        createdFreshCtx = true;
+      } catch (_) {
+        return { ok: false, reason: 'Failed to create Web Audio context.' };
+      }
+    }
+
+    if (!audioCtx.audioWorklet || typeof audioCtx.audioWorklet.addModule !== 'function') {
+      if (createdFreshCtx) {
+        try {
+          audioCtx.close().catch(() => {});
+        } catch (_) {
+          // Ignore
+        }
+        audioCtx = null;
+      }
+      return {
+        ok: false,
+        reason: 'Party Mode requires HTTPS (Secure Context) with AudioWorklet support.',
+      };
+    }
+
+    // Ensure analysis branch exists without permanently binding <audio> if unbound
+    let graphCreated = false;
+    if (!analyserNode || !analysisFilterNode || !analysisGainNode) {
+      analyserNode = audioCtx.createAnalyser();
+      analyserNode.fftSize = 512;
+      analyserNode.smoothingTimeConstant = 0.4;
+
+      analysisFilterNode = audioCtx.createBiquadFilter();
+      applyEQParamsToNode(analysisFilterNode, currentAnalysisEQ);
+
+      analysisGainNode = audioCtx.createGain();
+      analysisGainNode.gain.value = currentAnalysisGain;
+
+      analysisFilterNode.connect(analysisGainNode);
+      analysisGainNode.connect(analyserNode);
+      graphCreated = true;
+    }
+
+    // Pause and unload normal <audio> Icecast element cleanly
+    partyMode = true;
+    streamGen += 1;
+    clearTimers();
+    if (audioEl) {
+      isSwitching = true;
+      try {
+        audioEl.pause();
+        audioEl.removeAttribute('src');
+        audioEl.load();
+      } catch (_) {
+        // Ignore
+      } finally {
+        isSwitching = false;
+      }
+    }
+
+    disconnectPartyNodes();
+    partyMasterGain = audioCtx.createGain();
+    partyMasterGain.gain.value = ios ? 1.0 : currentVolume;
+    partyMasterGain.connect(audioCtx.destination);
+
+    // Synchronous resume() directly inside user gesture
+    ensureAudioContextRunning();
+
+    if (createdFreshCtx || graphCreated) {
+      if (onAnalyserChange) onAnalyserChange(analyserNode);
+      if (onAudioGraphChange) {
+        onAudioGraphChange({
+          context: audioCtx,
+          analyser: analyserNode,
+          source: partyMasterGain,
+          analysisNode: analysisGainNode,
+        });
+      }
+    }
+
+    return { ok: true, context: audioCtx };
+  }
+
+  function attachPartyWorkletNode(node) {
+    if (!partyMode || !node || !audioCtx) return;
+    if (partyWorkletNode && partyWorkletNode !== node) {
+      try {
+        partyWorkletNode.disconnect();
+      } catch (_) {
+        // Ignore
+      }
+    }
+    partyWorkletNode = node;
+    if (partyMasterGain) {
+      node.connect(partyMasterGain);
+    }
+    if (analysisFilterNode) {
+      node.connect(analysisFilterNode);
+    }
+  }
+
+  function exitPartyMode({ resumeNormal = true, withWebAudio = false, detachForTouch = false } = {}) {
+    disconnectPartyNodes();
+    partyMode = false;
+
+    if (detachForTouch || !withWebAudio) {
+      // Full Web Audio teardown & <audio> replacement (restores native iOS lock-screen playback)
+      shouldPlay = false;
+      detachWebAudio();
+      if (resumeNormal && currentMount) {
+        play(currentMount, { withWebAudio: false });
+      } else {
+        setStatus('paused');
+      }
+      return;
+    }
+
+    // Keep AudioContext alive for Butterchurn when returning to normal <audio> with visualizer ON
+    if (audioCtx && !webAudioBound && audioEl) {
+      try {
+        sourceNode = audioCtx.createMediaElementSource(audioEl);
+        sourceNode.connect(audioCtx.destination);
+        if (analysisFilterNode) {
+          sourceNode.connect(analysisFilterNode);
+        }
+        webAudioBound = true;
+        if (onAudioGraphChange) {
+          onAudioGraphChange({
+            context: audioCtx,
+            analyser: analyserNode,
+            source: sourceNode,
+            analysisNode: analysisGainNode,
+          });
+        }
+      } catch (_) {
+        // Fall back to clean detach + re-attach if binding fails
+        shouldPlay = false;
+        detachWebAudio();
+      }
+    }
+
+    if (resumeNormal && currentMount) {
+      play(currentMount, { withWebAudio });
+    } else {
+      shouldPlay = false;
+      setStatus('paused');
+    }
+  }
+
+  function setPartyPlaybackStatus(next) {
+    if (!partyMode) return;
+    setStatus(next);
+  }
+
+  /**
+   * Synchronously unlocks Safari audioSession and calls audioCtx.resume() inside a user tap.
+   */
+  function resumePartyAudioSync() {
+    try {
+      if (navigator.audioSession && 'type' in navigator.audioSession) {
+        navigator.audioSession.type = 'playback';
+      }
+    } catch (_) {
+      // Ignore unsupported audioSession API
+    }
+    if (!audioCtx || audioCtx.state === 'closed') {
+      return Promise.resolve(false);
+    }
+    if (audioCtx.state === 'running') {
+      return Promise.resolve(true);
+    }
+    return audioCtx
+      .resume()
+      .then(() => Boolean(audioCtx && audioCtx.state === 'running'))
+      .catch(() => false);
+  }
+
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && shouldPlay) {
+    if (!document.hidden && (shouldPlay || partyMode)) {
       ensureAudioContextRunning();
     }
   });
 
   // Safety net for mobile Safari/Chrome if AudioContext enters 'suspended' or 'interrupted'
   const resumeOnGesture = () => {
-    if (shouldPlay) {
+    if (shouldPlay || partyMode) {
       ensureAudioContextRunning();
     }
   };
@@ -462,7 +749,7 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
 
   function play(mount, { withWebAudio = false } = {}) {
     if (mount) currentMount = mount;
-    if (!currentMount) return;
+    if (!currentMount || partyMode) return;
     shouldPlay = true;
     reconnectAttempt = 0;
 
@@ -473,6 +760,7 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   }
 
   function pause() {
+    if (partyMode) return;
     streamGen += 1;
     shouldPlay = false;
     clearTimers();
@@ -491,6 +779,7 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   }
 
   function togglePlay({ withWebAudio = false } = {}) {
+    if (partyMode) return false;
     if (shouldPlay && (status === 'playing' || status === 'connecting' || status === 'reconnecting')) {
       pause();
       return false;
@@ -501,15 +790,27 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
 
   function switchStation(mount, { autoPlay = true, withWebAudio = false } = {}) {
     currentMount = mount;
+    if (partyMode) return;
     if (autoPlay && shouldPlay) {
       play(mount, { withWebAudio });
     }
+  }
+
+  function setMount(mount) {
+    if (mount) currentMount = mount;
   }
 
   function setVolume(vol) {
     currentVolume = Math.max(0, Math.min(1, Number(vol) || 0));
     if (!ios && audioEl) {
       audioEl.volume = currentVolume;
+    }
+    if (!ios && partyMasterGain && audioCtx) {
+      try {
+        partyMasterGain.gain.setTargetAtTime(currentVolume, audioCtx.currentTime, 0.02);
+      } catch (_) {
+        partyMasterGain.gain.value = currentVolume;
+      }
     }
   }
 
@@ -546,14 +847,21 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     pause,
     togglePlay,
     switchStation,
+    setMount,
     setVolume,
     setAnalysisGain,
     setAnalysisEQ,
     attachWebAudioSync,
     detachWebAudio,
+    enterPartyModeSync,
+    attachPartyWorkletNode,
+    exitPartyMode,
+    setPartyPlaybackStatus,
+    resumePartyAudioSync,
     updateMediaSessionMetadata,
     getStatus: () => status,
-    isPlaying: () => shouldPlay,
+    isPlaying: () => shouldPlay || partyMode,
+    isPartyMode: () => partyMode,
     getAnalyser: () => analyserNode,
     getAudioContext: () => audioCtx,
   };

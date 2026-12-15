@@ -329,6 +329,31 @@ function shuffleArray(arr) {
   return out;
 }
 
+function fnv1a32(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+export function computePartyPresetSlot(serverWallMs, cycleMs) {
+  const c = Math.max(8000, Number(cycleMs) || 18000);
+  return Math.floor(serverWallMs / c);
+}
+
+export function pickPartyPresetIndex(slug, slot, poolLen) {
+  if (poolLen <= 1) return 0;
+  const key = slug || 'default';
+  let idx = fnv1a32(`${key}:${slot}`) % poolLen;
+  const prevIdx = fnv1a32(`${key}:${slot - 1}`) % poolLen;
+  if (idx === prevIdx) {
+    idx = (idx + 1) % poolLen;
+  }
+  return idx;
+}
+
 export function createVisualizer({
   canvasEl,
   asciiEl,
@@ -424,11 +449,16 @@ export function createVisualizer({
   let currentDeckSize = 0;
 
   let presetLoading = false;
-  let queuedSwap = null; // { blendSec }
+  let queuedSwap = null; // { blendSec, partySlot? }
   let pendingSwap = null; // { blendSec, deadlineMs, waitQuiet }
   let nextSwapDueMs = 0;
   let lastPresetChangeMs = 0;
   let lastBcRenderMs = 0;
+
+  // Party Mode deterministic server-epoch preset scheduling
+  let partyServerWallClock = null;
+  let lastPartySlot = null;
+  let lastPartyStation = '';
 
   // Live diagnostics
   let fpsSmooth = 28;
@@ -549,8 +579,23 @@ export function createVisualizer({
     return 'loading';
   }
 
+  function getPartyWallMs() {
+    if (typeof partyServerWallClock !== 'function') return null;
+    const ms = partyServerWallClock();
+    return typeof ms === 'number' && Number.isFinite(ms) ? ms : null;
+  }
+
   function computeNextSwapSec(nowMs) {
     if (!isButterchurnActive()) return null;
+    if (partyServerWallClock) {
+      const srvWallMs = getPartyWallMs();
+      if (srvWallMs !== null) {
+        const cycleMs = getCycleMs();
+        const slot = computePartyPresetSlot(srvWallMs, cycleMs);
+        return Math.max(0, Math.ceil(((slot + 1) * cycleMs - srvWallMs) / 1000));
+      }
+      return null;
+    }
     if (presetLoading || pendingSwap) return 0;
     if (nextSwapDueMs <= 0) return Math.ceil(getCycleMs() / 1000);
     return Math.max(0, Math.ceil((nextSwapDueMs - nowMs) / 1000));
@@ -584,6 +629,8 @@ export function createVisualizer({
       deckSize,
       nextSwapSec: computeNextSwapSec(performance.now()),
       presetName: currentPresetName,
+      partySync: Boolean(partyServerWallClock),
+      partySlot: lastPartySlot,
       fps: Math.round(fpsSmooth),
       asciiFilter: eff === 'ascii' || eff === 'hybrid',
       effectiveCharset: getRawActiveCharset(),
@@ -786,6 +833,8 @@ export function createVisualizer({
     pendingSwap = null;
     queuedSwap = null;
     nextSwapDueMs = 0;
+    lastPartySlot = null;
+    lastPartyStation = '';
 
     if (bcViz) {
       detachContextListeners(bcViz);
@@ -909,7 +958,75 @@ export function createVisualizer({
       if (queuedSwap && token === bcInitToken && bcViz && bcReady && !bcContextLost) {
         const next = queuedSwap;
         queuedSwap = null;
-        loadNextPreset(next.blendSec);
+        if (typeof next.partySlot === 'number') {
+          loadPartyPresetForSlot(next.partySlot, next.blendSec);
+        } else {
+          loadNextPreset(next.blendSec);
+        }
+      }
+    }
+  }
+
+  async function loadPartyPresetForSlot(slot, blendTime) {
+    if (!bcViz || !presetMap || bcContextLost) return false;
+    const blend =
+      typeof blendTime === 'number' && Number.isFinite(blendTime) ? Math.max(0, blendTime) : activeProfile.blendSec || 3.0;
+    if (presetLoading) {
+      queuedSwap = { blendSec: blend, partySlot: slot };
+      return false;
+    }
+
+    const slug = activeStationSlug;
+    const pool = getStationSafePool(slug);
+    if (pool.length === 0) return false;
+
+    const baseIdx = pickPartyPresetIndex(slug, slot, pool.length);
+    presetLoading = true;
+    const token = bcInitToken;
+
+    try {
+      for (let offset = 0; offset < pool.length; offset++) {
+        if (token !== bcInitToken || !bcViz || bcContextLost) return false;
+        const idx = (baseIdx + offset) % pool.length;
+        const name = pool[idx];
+        if (sessionBlacklist.has(name)) continue;
+        const preset = presetMap[name];
+        if (!isPresetSafe(preset, name)) {
+          sessionBlacklist.add(name);
+          continue;
+        }
+        try {
+          if (name !== currentPresetName) {
+            await bcViz.loadPreset(preset, blend);
+            if (token !== bcInitToken || !bcViz) return false;
+          }
+          currentPresetName = name;
+          currentDeckPos = idx + 1;
+          currentDeckSize = pool.length;
+          lastPartySlot = slot;
+          lastPartyStation = slug;
+          lastPresetChangeMs = performance.now();
+          pendingSwap = null;
+          notifyRendererState();
+          return true;
+        } catch (err) {
+          sessionBlacklist.add(name);
+          if (typeof console !== 'undefined' && console.warn) {
+            console.warn('[visualizer] Blacklisting preset after party loadPreset failure:', name, err && err.message ? err.message : err);
+          }
+        }
+      }
+      return false;
+    } finally {
+      presetLoading = false;
+      if (queuedSwap && token === bcInitToken && bcViz && bcReady && !bcContextLost) {
+        const next = queuedSwap;
+        queuedSwap = null;
+        if (typeof next.partySlot === 'number') {
+          loadPartyPresetForSlot(next.partySlot, next.blendSec);
+        } else {
+          loadNextPreset(next.blendSec);
+        }
       }
     }
   }
@@ -999,7 +1116,11 @@ export function createVisualizer({
         bcContextLost = false;
         consecutiveRenderErrors = 0;
 
-        const loaded = await loadNextPreset(0.0);
+        const partyWallMs = getPartyWallMs();
+        const loaded =
+          partyWallMs !== null
+            ? await loadPartyPresetForSlot(computePartyPresetSlot(partyWallMs, getCycleMs()), 0.0)
+            : await loadNextPreset(0.0);
         if (token !== bcInitToken || !enabled || bcViz !== viz) return;
         if (!loaded) {
           throw new Error('Failed to load initial WASM preset');
@@ -1432,6 +1553,18 @@ export function createVisualizer({
 
   function tickMonotonicPresetCycle(nowMs) {
     if (!isButterchurnActive() || presetLoading) return;
+    if (partyServerWallClock) {
+      const srvWallMs = getPartyWallMs();
+      if (srvWallMs === null) return;
+      const cycleMs = getCycleMs();
+      const slot = computePartyPresetSlot(srvWallMs, cycleMs);
+      if (slot !== lastPartySlot || activeStationSlug !== lastPartyStation) {
+        const blendSec = lastPartySlot === null ? 0.0 : Number(activeProfile.blendSec) || 3.0;
+        loadPartyPresetForSlot(slot, blendSec);
+      }
+      return;
+    }
+
     const cycleMs = getCycleMs();
     if (nextSwapDueMs <= 0) {
       nextSwapDueMs = nowMs + cycleMs;
@@ -1744,8 +1877,16 @@ export function createVisualizer({
       if (changed && presetMap) {
         pendingSwap = null;
         nextSwapDueMs = performance.now() + getCycleMs();
+        lastPartySlot = null;
+        lastPartyStation = '';
         getStationDeck(nextSlug);
-        if (blend && isButterchurnActive()) {
+        if (partyServerWallClock) {
+          const srvWallMs = getPartyWallMs();
+          if (srvWallMs !== null && isButterchurnActive()) {
+            const slot = computePartyPresetSlot(srvWallMs, getCycleMs());
+            loadPartyPresetForSlot(slot, blend ? activeProfile.blendSec || 3.0 : 0.0);
+          }
+        } else if (blend && isButterchurnActive()) {
           loadNextPreset(activeProfile.blendSec || 3.0);
         }
       }
@@ -1753,6 +1894,7 @@ export function createVisualizer({
     },
 
     onTrackChange() {
+      if (partyServerWallClock) return;
       if (!enabled || !active || document.hidden || !isButterchurnActive()) return;
       const now = performance.now();
       if (lastPresetChangeMs > 0 && now - lastPresetChangeMs < TRACK_CHANGE_COOLDOWN_MS) {
@@ -1822,6 +1964,27 @@ export function createVisualizer({
     },
 
     announceTrack,
+
+    setPartyClock(clockFn) {
+      const nextFn = typeof clockFn === 'function' ? clockFn : null;
+      const wasParty = Boolean(partyServerWallClock);
+      partyServerWallClock = nextFn;
+      if (nextFn) {
+        pendingSwap = null;
+        lastPartySlot = null;
+        lastPartyStation = '';
+        const srvWallMs = getPartyWallMs();
+        if (srvWallMs !== null && isButterchurnActive()) {
+          const slot = computePartyPresetSlot(srvWallMs, getCycleMs());
+          loadPartyPresetForSlot(slot, Math.min(activeProfile.blendSec || 2.5, 2.5));
+        }
+      } else if (wasParty) {
+        lastPartySlot = null;
+        lastPartyStation = '';
+        nextSwapDueMs = performance.now() + getCycleMs();
+      }
+      notifyRendererState();
+    },
 
     nextPreset(blendOverride) {
       if (isButterchurnActive()) {

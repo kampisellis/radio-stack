@@ -249,14 +249,22 @@ func (p *Poller) Snapshot() Snapshot {
 	return p.snapshot.Clone()
 }
 
+// SetOnChange replaces the callback invoked when listener counts change.
+func (p *Poller) SetOnChange(fn func(Snapshot)) {
+	p.mu.Lock()
+	p.onChange = fn
+	p.mu.Unlock()
+}
+
 // SetSnapshot manually updates listener counts (used by MOCK_MODE and tests).
 func (p *Poller) SetSnapshot(snap Snapshot) {
 	p.mu.Lock()
 	changed := !p.snapshot.Equal(snap)
 	p.snapshot = snap.Clone()
+	cb := p.onChange
 	p.mu.Unlock()
-	if changed && p.onChange != nil {
-		p.onChange(snap.Clone())
+	if changed && cb != nil {
+		cb(snap.Clone())
 	}
 }
 

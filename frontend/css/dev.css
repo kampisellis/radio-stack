@@ -243,3 +243,35 @@
   background-color: var(--theme-color);
   color: #000000;
 }
+
+/* Party Mode sync telemetry grid */
+.dev-party-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 10px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.14);
+}
+
+.dev-party-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.dev-party-key {
+  opacity: 0.72;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dev-party-val {
+  font-weight: 700;
+  white-space: nowrap;
+  text-align: right;
+}

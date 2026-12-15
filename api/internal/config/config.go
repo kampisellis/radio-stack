@@ -61,6 +61,8 @@ type Config struct {
 	SSEKeepalive        time.Duration
 	SSEMaxPerIP         int
 	SSEMaxGlobal        int
+	PartyMaxPerIP       int
+	PartyMaxGlobal      int
 	InternalAPIToken    string
 	AdminToken          string
 	MockMode            bool
@@ -128,10 +130,16 @@ func (c *Config) NormalizeAndValidate() error {
 		c.SSEKeepalive = 15 * time.Second
 	}
 	if c.SSEMaxPerIP <= 0 {
-		c.SSEMaxPerIP = 5
+		c.SSEMaxPerIP = 15
 	}
 	if c.SSEMaxGlobal <= 0 {
 		c.SSEMaxGlobal = 100
+	}
+	if c.PartyMaxPerIP <= 0 {
+		c.PartyMaxPerIP = 12
+	}
+	if c.PartyMaxGlobal <= 0 {
+		c.PartyMaxGlobal = 15
 	}
 
 	if c.FFmpegPath != "" && !filepath.IsAbs(c.FFmpegPath) {

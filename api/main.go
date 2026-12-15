@@ -19,6 +19,7 @@ import (
 	"radio-api/internal/icecast"
 	"radio-api/internal/mock"
 	"radio-api/internal/ntfy"
+	"radio-api/internal/party"
 	"radio-api/internal/scanner"
 	"radio-api/internal/server"
 	"radio-api/internal/sse"
@@ -52,6 +53,8 @@ func run(logger *slog.Logger) error {
 		scanInterval        time.Duration
 		stabilityAge        time.Duration
 		icecastPollInterval time.Duration
+		partyMaxPerIP       int
+		partyMaxGlobal      int
 		mockMode            bool
 	)
 
@@ -72,6 +75,8 @@ func run(logger *slog.Logger) error {
 	flag.DurationVar(&scanInterval, "scan-interval", 2*time.Minute, "Recursive radio directory scan interval")
 	flag.DurationVar(&stabilityAge, "stability-age", 10*time.Second, "Minimum file modification age before scanner admits a file")
 	flag.DurationVar(&icecastPollInterval, "icecast-poll-interval", 5*time.Second, "Icecast status-json.xsl polling interval")
+	flag.IntVar(&partyMaxPerIP, "party-max-per-ip", party.DefaultMaxPerIP, "Maximum concurrent Party Mode sessions per IP (IPv4 or IPv6 /64)")
+	flag.IntVar(&partyMaxGlobal, "party-max-global", party.DefaultMaxGlobal, "Maximum concurrent Party Mode sessions globally")
 	flag.BoolVar(&mockMode, "mock-mode", envBool("MOCK_MODE"), "Enable MOCK_MODE (local synthetic state + localhost/127.0.0.1 Origin/Host allowlist)")
 	flag.Parse()
 
@@ -142,8 +147,10 @@ func run(logger *slog.Logger) error {
 		IcecastPollInterval: icecastPollInterval,
 		NtfyMinInterval:     5 * time.Minute,
 		SSEKeepalive:        15 * time.Second,
-		SSEMaxPerIP:         5,
+		SSEMaxPerIP:         15,
 		SSEMaxGlobal:        100,
+		PartyMaxPerIP:       partyMaxPerIP,
+		PartyMaxGlobal:      partyMaxGlobal,
 		InternalAPIToken:    internalToken,
 		AdminToken:          adminToken,
 		MockMode:            mockMode,
@@ -165,8 +172,32 @@ func run(logger *slog.Logger) error {
 		Keepalive: cfg.SSEKeepalive,
 	})
 
-	poller := icecast.NewPoller(cfg.IcecastURL, cfg.Stations, func(snap icecast.Snapshot) {
-		broker.Broadcast("listeners", snap)
+	poller := icecast.NewPoller(cfg.IcecastURL, cfg.Stations, nil)
+
+	var partySource party.StreamSource
+	if cfg.MockMode {
+		src, err := party.NewMockOpusSource(cfg.FFmpegPath)
+		if err != nil {
+			logger.Warn("party mode disabled in MOCK_MODE (ffmpeg unavailable)", "err", err)
+		} else {
+			partySource = src
+		}
+	} else {
+		src, err := party.NewFFmpegIcecastSource(cfg.FFmpegPath, cfg.IcecastURL)
+		if err != nil {
+			logger.Warn("party mode ingest disabled", "err", err)
+		} else {
+			partySource = src
+		}
+	}
+
+	partyHub := party.NewHub(party.Options{
+		Stations:  cfg.Stations,
+		Source:    partySource,
+		MockMode:  cfg.MockMode,
+		MaxPerIP:  cfg.PartyMaxPerIP,
+		MaxGlobal: cfg.PartyMaxGlobal,
+		Logger:    logger,
 	})
 
 	var ext *extractor.Extractor
@@ -192,6 +223,8 @@ func run(logger *slog.Logger) error {
 		ext.Start(ctx)
 		defer ext.Stop()
 	}
+	partyHub.Start(ctx)
+	defer partyHub.Stop()
 
 	if cfg.MockMode {
 		logger.Info("starting in MOCK_MODE", "site_name", cfg.SiteName, "stations", len(cfg.Stations))
@@ -240,6 +273,7 @@ func run(logger *slog.Logger) error {
 		Poller:    poller,
 		Broker:    broker,
 		Notifier:  notifier,
+		PartyHub:  partyHub,
 		Logger:    logger,
 	})
 	if err != nil {

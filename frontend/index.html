@@ -66,6 +66,7 @@
 
   <!-- Top-right: modal shortcuts -->
   <header id="top-actions">
+    <button type="button" id="party-toggle" class="top-action-btn" aria-pressed="false">[ PARTY ]</button>
     <button type="button" id="stations-toggle" class="top-action-btn">[ STATIONS ]</button>
     <button type="button" id="settings-toggle" class="top-action-btn">[ SETTINGS ]</button>
     <button type="button" id="about-toggle" class="top-action-btn">[ ABOUT ]</button>
@@ -127,8 +128,48 @@
     </aside>
   </main>
 
-  <!-- Bottom-left: live listeners & stream state -->
+  <!-- Bottom-left: Party HUD, live listeners & stream state -->
   <div id="bottom-status-bar">
+    <section id="party-hud" class="party-hud" role="region" aria-label="Party Mode controls" hidden>
+      <div class="party-hud-head">
+        <div class="party-hud-status-group">
+          <span id="party-status-badge" class="party-badge" role="status" aria-live="polite">CONNECTING</span>
+          <span id="party-wakelock-badge" class="party-wakelock" title="Screen Wake Lock status">LOCK OFF</span>
+        </div>
+        <button type="button" id="party-exit-btn" class="party-hud-btn party-exit-btn" title="Exit Party Mode and return to normal stream">[ EXIT ]</button>
+      </div>
+
+      <div id="party-recovery-row" class="party-recovery-row" hidden>
+        <button type="button" id="party-resume-btn" class="party-hud-btn party-recovery-btn">[ TAP TO RESUME SYNC ]</button>
+        <button type="button" id="party-reconnect-btn" class="party-hud-btn" title="Restart AudioContext inside tap (Bluetooth / iOS recovery)">[ RECONNECT AUDIO ]</button>
+      </div>
+
+      <div class="party-calib-row">
+        <span id="party-offset-readout" class="party-offset-readout">OFFSET: 0ms</span>
+        <div class="party-calib-nudges" role="group" aria-label="Fine-tune sync offset">
+          <button type="button" class="party-hud-btn party-nudge-btn" data-nudge="-20">[-20ms]</button>
+          <button type="button" class="party-hud-btn party-nudge-btn" data-nudge="-5">[-5ms]</button>
+          <button type="button" class="party-hud-btn party-nudge-btn" data-nudge="5">[+5ms]</button>
+          <button type="button" class="party-hud-btn party-nudge-btn" data-nudge="20">[+20ms]</button>
+        </div>
+      </div>
+
+      <div class="party-actions-row">
+        <div class="party-presets" role="group" aria-label="Audio output presets">
+          <button type="button" id="party-preset-speaker" class="party-hud-btn party-preset-btn" data-preset="0">[SPEAKER 0ms]</button>
+          <button type="button" id="party-preset-bt" class="party-hud-btn party-preset-btn" data-preset="180">[BT +180ms]</button>
+        </div>
+        <button type="button" id="party-share-btn" class="party-hud-btn party-share-btn">[ COPY PARTY LINK ]</button>
+      </div>
+
+      <div class="party-hud-foot">
+        <span id="party-mobile-hint" class="party-mobile-hint">Keep screen awake for sync</span>
+        <button type="button" id="party-audio-reset-btn" class="party-link-btn" title="Recreate AudioContext inside tap (fixes Android Bluetooth routing)">[ RECONNECT AUDIO ]</button>
+      </div>
+    </section>
+
+    <div id="party-error-bar" role="alert" aria-live="assertive" hidden></div>
+
     <div id="listeners-container">
       <span class="pulse-dot" id="live-dot" aria-hidden="true"></span>
       <div class="listeners-text">
@@ -652,6 +693,29 @@
         <div class="dev-actions">
           <button type="button" id="dev-next-preset" class="dev-btn">[ NEXT PRESET ]</button>
           <button type="button" id="dev-copy-preset" class="dev-btn">[ COPY PRESET ]</button>
+        </div>
+      </section>
+
+      <section class="dev-section" aria-label="Party Mode sync telemetry">
+        <h4>[ PARTY_SYNC_TELEMETRY ]</h4>
+        <div class="dev-diag-box">
+          <div class="dev-diag-head">
+            <span id="dev-party-state" class="dev-fps-readout">STATE: IDLE</span>
+            <span id="dev-party-dac" class="dev-fps-readout">DAC: -- Hz</span>
+          </div>
+          <div class="dev-party-grid">
+            <div class="dev-party-item"><span class="dev-party-key">rtt_min_ms</span><span id="dev-party-rtt-min" class="dev-party-val">--</span></div>
+            <div class="dev-party-item"><span class="dev-party-key">clock_jitter_ms</span><span id="dev-party-clock-jitter" class="dev-party-val">--</span></div>
+            <div class="dev-party-item"><span class="dev-party-key">pll_err_ms</span><span id="dev-party-pll-err" class="dev-party-val">--</span></div>
+            <div class="dev-party-item"><span class="dev-party-key">resample_ppm</span><span id="dev-party-resample-ppm" class="dev-party-val">--</span></div>
+            <div class="dev-party-item"><span class="dev-party-key">buffer_headroom_ms</span><span id="dev-party-headroom" class="dev-party-val">--</span></div>
+            <div class="dev-party-item"><span class="dev-party-key">hw_latency_ms</span><span id="dev-party-hw-latency" class="dev-party-val">--</span></div>
+            <div class="dev-party-item"><span class="dev-party-key">latency_source</span><span id="dev-party-latency-src" class="dev-party-val">--</span></div>
+            <div class="dev-party-item"><span class="dev-party-key">user_offset_ms</span><span id="dev-party-user-offset" class="dev-party-val">0ms</span></div>
+            <div class="dev-party-item"><span class="dev-party-key">underruns</span><span id="dev-party-underruns" class="dev-party-val">0</span></div>
+            <div class="dev-party-item"><span class="dev-party-key">resyncs</span><span id="dev-party-resyncs" class="dev-party-val">0</span></div>
+            <div class="dev-party-item"><span class="dev-party-key">segments_decoded</span><span id="dev-party-segments" class="dev-party-val">0</span></div>
+          </div>
         </div>
       </section>
     </div>

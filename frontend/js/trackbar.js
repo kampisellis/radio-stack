@@ -12,7 +12,7 @@ import {
 
 const VOL_SLOTS = 20;
 
-export function initTrackbar({ audio, onOpenReport, onHeartAdded, getUsername }) {
+export function initTrackbar({ audio, onOpenReport, onHeartAdded, getUsername, getPlayoutWallMs, onTogglePlay }) {
   const progressFill = document.getElementById('track-progress-fill');
   const playToggleBtn = document.getElementById('play-toggle-btn');
   const scroller = document.querySelector('.track-scroller');
@@ -99,6 +99,7 @@ export function initTrackbar({ audio, onOpenReport, onHeartAdded, getUsername })
         if (
           target instanceof Element &&
           (target.closest('.panel-body') ||
+            target.closest('#party-hud') ||
             target.closest('#about-page') ||
             target.closest('#report-modal') ||
             target.closest('#dev-menu') ||
@@ -144,8 +145,14 @@ export function initTrackbar({ audio, onOpenReport, onHeartAdded, getUsername })
       progressFill.style.setProperty('--progress', '0%');
       return;
     }
-    const delaySec = getSettings().metadataDelay;
-    const elapsedSec = (Date.now() - np.started_at_ms) / 1000 - delaySec;
+    const playoutWallMs = typeof getPlayoutWallMs === 'function' ? getPlayoutWallMs() : null;
+    let elapsedSec;
+    if (typeof playoutWallMs === 'number' && Number.isFinite(playoutWallMs)) {
+      elapsedSec = (playoutWallMs - np.started_at_ms) / 1000;
+    } else {
+      const delaySec = getSettings().metadataDelay;
+      elapsedSec = (Date.now() - np.started_at_ms) / 1000 - delaySec;
+    }
     const pct = Math.max(0, Math.min(100, (elapsedSec / np.duration) * 100));
     progressFill.style.setProperty('--progress', `${pct.toFixed(2)}%`);
   }
@@ -167,11 +174,17 @@ export function initTrackbar({ audio, onOpenReport, onHeartAdded, getUsername })
     }
   }
 
+  function handleTogglePlay() {
+    if (typeof onTogglePlay === 'function') {
+      onTogglePlay();
+      return;
+    }
+    const withWebAudio = getSettings().visualizer;
+    audio.togglePlay({ withWebAudio });
+  }
+
   if (playToggleBtn) {
-    playToggleBtn.addEventListener('click', () => {
-      const withWebAudio = getSettings().visualizer;
-      audio.togglePlay({ withWebAudio });
-    });
+    playToggleBtn.addEventListener('click', handleTogglePlay);
   }
 
   // Spacebar play/pause shortcut when not typing in inputs or modals
@@ -192,7 +205,7 @@ export function initTrackbar({ audio, onOpenReport, onHeartAdded, getUsername })
       return;
     }
     ev.preventDefault();
-    audio.togglePlay({ withWebAudio: getSettings().visualizer });
+    handleTogglePlay();
   });
 
   function flashButton(btn, durationMs = 700) {

@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"radio-api/internal/config"
@@ -22,6 +23,7 @@ import (
 	"radio-api/internal/metadata"
 	"radio-api/internal/mock"
 	"radio-api/internal/ntfy"
+	"radio-api/internal/party"
 	"radio-api/internal/security"
 	"radio-api/internal/sse"
 	"radio-api/internal/store"
@@ -37,33 +39,43 @@ var coverFilenamePattern = regexp.MustCompile(`^[a-f0-9]{16,64}\.webp$`)
 
 // Server wires all HTTP endpoints for radio-api.
 type Server struct {
-	cfg          *config.Config
-	store        *store.Store
-	extractor    *extractor.Extractor
-	poller       *icecast.Poller
-	broker       *sse.Broker
-	notifier     *ntfy.Notifier
-	chatLimiter  *security.RateLimiter
-	heartLimiter *security.RateLimiter
-	repLimiter   *security.RateLimiter
-	coversDir    string
-	frontendRoot string
-	logger       *slog.Logger
-	mux          *http.ServeMux
+	cfg              *config.Config
+	store            *store.Store
+	extractor        *extractor.Extractor
+	poller           *icecast.Poller
+	broker           *sse.Broker
+	notifier         *ntfy.Notifier
+	partyHub         *party.Hub
+	chatLimiter      *security.RateLimiter
+	heartLimiter     *security.RateLimiter
+	repLimiter       *security.RateLimiter
+	partyTimeLimiter *security.RateLimiter
+	partyJoinLimiter *security.RateLimiter
+	coversDir        string
+	frontendRoot     string
+	logger           *slog.Logger
+	mux              *http.ServeMux
+
+	listenerMu        sync.Mutex
+	lastListenersSnap icecast.Snapshot
+	hasListenersSnap  bool
 }
 
 // Dependencies holds the collaborators injected into Server.
 type Dependencies struct {
-	Config       *config.Config
-	Store        *store.Store
-	Extractor    *extractor.Extractor
-	Poller       *icecast.Poller
-	Broker       *sse.Broker
-	Notifier     *ntfy.Notifier
-	ChatLimiter  *security.RateLimiter
-	HeartLimiter *security.RateLimiter
-	RepLimiter   *security.RateLimiter
-	Logger       *slog.Logger
+	Config           *config.Config
+	Store            *store.Store
+	Extractor        *extractor.Extractor
+	Poller           *icecast.Poller
+	Broker           *sse.Broker
+	Notifier         *ntfy.Notifier
+	PartyHub         *party.Hub
+	ChatLimiter      *security.RateLimiter
+	HeartLimiter     *security.RateLimiter
+	RepLimiter       *security.RateLimiter
+	PartyTimeLimiter *security.RateLimiter
+	PartyJoinLimiter *security.RateLimiter
+	Logger           *slog.Logger
 }
 
 // New constructs a Server and registers all routes.
@@ -101,6 +113,14 @@ func New(deps Dependencies) (*Server, error) {
 	if repLim == nil {
 		repLim = security.NewRateLimiter(1.0/60.0, 2, 1.0/60.0, 4)
 	}
+	partyTimeLim := deps.PartyTimeLimiter
+	if partyTimeLim == nil {
+		partyTimeLim = security.NewRateLimiter(10.0, 60, 30.0, 120)
+	}
+	partyJoinLim := deps.PartyJoinLimiter
+	if partyJoinLim == nil {
+		partyJoinLim = security.NewRateLimiter(2.0, 20, 5.0, 40)
+	}
 
 	var coversDir string
 	if deps.Config.CacheDir != "" {
@@ -121,19 +141,31 @@ func New(deps Dependencies) (*Server, error) {
 	}
 
 	s := &Server{
-		cfg:          deps.Config,
-		store:        deps.Store,
-		extractor:    deps.Extractor,
-		poller:       deps.Poller,
-		broker:       broker,
-		notifier:     deps.Notifier,
-		chatLimiter:  chatLim,
-		heartLimiter: heartLim,
-		repLimiter:   repLim,
-		coversDir:    coversDir,
-		frontendRoot: frontendRoot,
-		logger:       logger,
-		mux:          http.NewServeMux(),
+		cfg:              deps.Config,
+		store:            deps.Store,
+		extractor:        deps.Extractor,
+		poller:           deps.Poller,
+		broker:           broker,
+		notifier:         deps.Notifier,
+		partyHub:         deps.PartyHub,
+		chatLimiter:      chatLim,
+		heartLimiter:     heartLim,
+		repLimiter:       repLim,
+		partyTimeLimiter: partyTimeLim,
+		partyJoinLimiter: partyJoinLim,
+		coversDir:        coversDir,
+		frontendRoot:     frontendRoot,
+		logger:           logger,
+		mux:              http.NewServeMux(),
+	}
+
+	if s.poller != nil {
+		s.poller.SetOnChange(func(icecast.Snapshot) {
+			s.BroadcastListenersIfChanged()
+		})
+	}
+	if s.partyHub != nil {
+		s.partyHub.SetOnListenerChange(s.BroadcastListenersIfChanged)
 	}
 
 	s.registerRoutes()
@@ -155,6 +187,12 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/chat", s.handlePostChat)
 	s.mux.HandleFunc("POST /api/hearts", s.handlePostHeart)
 	s.mux.HandleFunc("POST /api/report", s.handlePostReport)
+
+	// Opt-in Party Mode API (Opus segmented sync)
+	s.mux.HandleFunc("GET /api/party/time", s.handlePartyTime)
+	s.mux.HandleFunc("POST /api/party/{station}/join", s.handlePartyJoin)
+	s.mux.HandleFunc("POST /api/party/leave", s.handlePartyLeave)
+	s.mux.HandleFunc("GET /api/party/{station}/seg/{seq}", s.handlePartySegment)
 
 	// Playlists
 	s.mux.HandleFunc("GET /streams.m3u", s.handleStreamsM3U)
@@ -211,6 +249,61 @@ type stateResponse struct {
 	Hearts         []store.HeartItem              `json:"hearts"`
 }
 
+// EffectiveListeners returns the accurate listener counts across all stations:
+// Icecast listeners minus any active internal Party tap (-1) plus active Party clients.
+func (s *Server) EffectiveListeners() icecast.Snapshot {
+	snap := icecast.Snapshot{ByStation: make(map[string]int, len(s.cfg.Stations))}
+	if s.poller != nil {
+		snap = s.poller.Snapshot()
+	}
+	if snap.ByStation == nil {
+		snap.ByStation = make(map[string]int, len(s.cfg.Stations))
+	}
+	if s.partyHub == nil {
+		return snap
+	}
+
+	deltas := s.partyHub.ListenerAdjustments()
+	total := 0
+	for _, st := range s.cfg.Stations {
+		count := snap.ByStation[st.Slug]
+		if d, ok := deltas[st.Slug]; ok {
+			count -= d.InternalIcecastTap
+			if count < 0 {
+				count = 0
+			}
+			count += d.PartyClients
+		}
+		if count < 0 {
+			count = 0
+		}
+		snap.ByStation[st.Slug] = count
+		total += count
+	}
+	snap.Total = total
+	return snap
+}
+
+// BroadcastListenersIfChanged recomputes effective listener counts and emits an
+// SSE "listeners" event whenever the adjusted counts differ from the last broadcast.
+func (s *Server) BroadcastListenersIfChanged() {
+	if s.broker == nil {
+		return
+	}
+	eff := s.EffectiveListeners()
+
+	s.listenerMu.Lock()
+	if s.hasListenersSnap && eff.Equal(s.lastListenersSnap) {
+		s.listenerMu.Unlock()
+		return
+	}
+	s.lastListenersSnap = eff.Clone()
+	s.hasListenersSnap = true
+	s.listenerMu.Unlock()
+
+	s.broker.Broadcast("listeners", eff)
+}
+
 func (s *Server) handleGetState(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -220,10 +313,7 @@ func (s *Server) handleGetState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	snap := icecast.Snapshot{ByStation: map[string]int{}}
-	if s.poller != nil {
-		snap = s.poller.Snapshot()
-	}
+	snap := s.EffectiveListeners()
 
 	stations := make([]stationStateView, 0, len(s.cfg.Stations))
 	history := make(map[string][]store.HistoryItem, len(s.cfg.Stations))
@@ -452,6 +542,175 @@ func (s *Server) handlePostReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "reported"})
+}
+
+func (s *Server) handlePartyTime(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.partyHub == nil {
+		writeError(w, http.StatusServiceUnavailable, "party mode unavailable")
+		return
+	}
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !s.cfg.ValidateOrigin(origin) {
+		writeError(w, http.StatusForbidden, "invalid Origin")
+		return
+	}
+	clientIP := security.ClientIP(r)
+	if s.partyTimeLimiter != nil && !s.partyTimeLimiter.Allow(clientIP) {
+		writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.partyHub.TimeSnapshot())
+}
+
+func (s *Server) handlePartyJoin(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.partyHub == nil {
+		writeError(w, http.StatusServiceUnavailable, "party mode unavailable")
+		return
+	}
+	ipKey, ok := s.validatePublicPost(w, r, s.partyJoinLimiter)
+	if !ok {
+		return
+	}
+
+	var req struct {
+		PrevSID string `json:"prev_sid"`
+	}
+	if !decodeBoundedJSON(w, r, &req) {
+		return
+	}
+
+	res, err := s.partyHub.Join(r.Context(), r.PathValue("station"), ipKey, req.PrevSID)
+	if err != nil {
+		switch {
+		case errors.Is(err, party.ErrUnknownStation):
+			writeError(w, http.StatusNotFound, "unknown station")
+		case errors.Is(err, party.ErrTooManyPerIP):
+			writeError(w, http.StatusTooManyRequests, "per-IP party listener limit reached")
+		case errors.Is(err, party.ErrTooManyGlobal):
+			writeError(w, http.StatusServiceUnavailable, "party capacity reached")
+		default:
+			writeError(w, http.StatusServiceUnavailable, "party stream unavailable; retry shortly")
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handlePartyLeave(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.partyHub == nil {
+		writeError(w, http.StatusServiceUnavailable, "party mode unavailable")
+		return
+	}
+	if !s.cfg.ValidateOrigin(r.Header.Get("Origin")) {
+		writeError(w, http.StatusForbidden, "invalid or missing Origin")
+		return
+	}
+	if !security.IsJSONContentType(r) {
+		writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+		return
+	}
+
+	var req struct {
+		SID string `json:"sid"`
+	}
+	if !decodeBoundedJSON(w, r, &req) {
+		return
+	}
+
+	clientIP := security.ClientIP(r)
+	ipKey, ok := security.NormalizeIPKey(clientIP)
+	if !ok {
+		ipKey = "unknown"
+	}
+	s.partyHub.Leave(req.SID, ipKey)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handlePartySegment(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.partyHub == nil {
+		writeError(w, http.StatusServiceUnavailable, "party mode unavailable")
+		return
+	}
+	w.Header().Set("X-Party-Epoch-ID", s.partyHub.EpochID())
+
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !s.cfg.ValidateOrigin(origin) {
+		writeError(w, http.StatusForbidden, "invalid Origin")
+		return
+	}
+
+	clientIP := security.ClientIP(r)
+	ipKey, ok := security.NormalizeIPKey(clientIP)
+	if !ok {
+		ipKey = "unknown"
+	}
+	if banned, err := s.store.IsIPBanned(r.Context(), ipKey); err == nil && banned {
+		writeError(w, http.StatusForbidden, "banned")
+		return
+	}
+
+	seq, err := strconv.ParseUint(strings.TrimSpace(r.PathValue("seq")), 10, 64)
+	if err != nil || seq == 0 {
+		writeError(w, http.StatusBadRequest, "invalid segment sequence")
+		return
+	}
+
+	sid := strings.TrimSpace(r.Header.Get("X-Party-Session"))
+	if sid == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{
+			"error": "missing party session",
+			"code":  "session_invalid",
+		})
+		return
+	}
+
+	seg, status, headSeq, err := s.partyHub.TouchAndGetSegment(r.Context(), r.PathValue("station"), sid, ipKey, seq)
+	if headSeq > 0 {
+		w.Header().Set("X-Party-Head-Seq", strconv.FormatUint(headSeq, 10))
+	}
+	if err != nil {
+		switch {
+		case errors.Is(err, party.ErrUnknownStation):
+			writeError(w, http.StatusNotFound, "unknown station")
+		case errors.Is(err, party.ErrInvalidSession):
+			writeJSON(w, http.StatusUnauthorized, map[string]string{
+				"error": "invalid or expired party session",
+				"code":  "session_invalid",
+			})
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			return
+		default:
+			writeError(w, http.StatusServiceUnavailable, "party stream unavailable")
+		}
+		return
+	}
+
+	switch status {
+	case party.SegFound:
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", strconv.Itoa(len(seg.Wire)))
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(seg.Wire)
+	case party.SegExpired:
+		writeJSON(w, http.StatusGone, map[string]any{
+			"error":    "segment expired",
+			"head_seq": headSeq,
+		})
+	case party.SegNotYet:
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error":    "segment not yet available",
+			"head_seq": headSeq,
+		})
+	default:
+		writeJSON(w, http.StatusNotFound, map[string]any{
+			"error":    "segment out of range",
+			"head_seq": headSeq,
+		})
+	}
 }
 
 func (s *Server) handleStreamsM3U(w http.ResponseWriter, r *http.Request) {

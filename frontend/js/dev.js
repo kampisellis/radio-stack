@@ -79,7 +79,24 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
   const copyJsonBtn = document.getElementById('dev-copy-json');
   const jsonPreviewEl = document.getElementById('dev-theme-json');
 
+  // Party Mode sync telemetry readouts
+  const partyStateEl = document.getElementById('dev-party-state');
+  const partyDacEl = document.getElementById('dev-party-dac');
+  const partyRttMinEl = document.getElementById('dev-party-rtt-min');
+  const partyClockJitterEl = document.getElementById('dev-party-clock-jitter');
+  const partyPllErrEl = document.getElementById('dev-party-pll-err');
+  const partyResamplePpmEl = document.getElementById('dev-party-resample-ppm');
+  const partyHeadroomEl = document.getElementById('dev-party-headroom');
+  const partyHwLatencyEl = document.getElementById('dev-party-hw-latency');
+  const partyLatencySrcEl = document.getElementById('dev-party-latency-src');
+  const partyUserOffsetEl = document.getElementById('dev-party-user-offset');
+  const partyUnderrunsEl = document.getElementById('dev-party-underruns');
+  const partyResyncsEl = document.getElementById('dev-party-resyncs');
+  const partySegmentsEl = document.getElementById('dev-party-segments');
+
   let lastRendererInfo = null;
+  let lastPartySnap = null;
+  let lastPartyTel = null;
   let copyPresetTimer = null;
 
   function currentThemeObject() {
@@ -313,10 +330,92 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
     });
   }
 
+  function formatSignedMs(val, digits = 2) {
+    const n = Number(val) || 0;
+    const sign = n > 0 ? '+' : '';
+    return `${sign}${n.toFixed(digits)}ms`;
+  }
+
+  function renderPartyTelemetry() {
+    const snap = lastPartySnap;
+    const tel = lastPartyTel || (snap && snap.telemetry) || null;
+    const active = Boolean(snap && snap.active);
+
+    if (partyStateEl) {
+      if (!active) {
+        partyStateEl.textContent = 'STATE: IDLE';
+      } else {
+        const stLabel = (snap.resyncing ? 'RESYNCING' : snap.status || 'active').toUpperCase();
+        const slugPart = snap.station ? ` (${snap.station})` : '';
+        partyStateEl.textContent = `STATE: ${stLabel}${slugPart}`;
+      }
+    }
+    if (partyDacEl) {
+      const sr = snap && Number(snap.sampleRate) > 0 ? Math.round(Number(snap.sampleRate)) : 0;
+      partyDacEl.textContent = sr > 0 ? `DAC: ${sr} Hz` : 'DAC: -- Hz';
+    }
+
+    const userOffset = snap && Number.isFinite(Number(snap.userCalibMs))
+      ? Math.round(Number(snap.userCalibMs))
+      : tel && Number.isFinite(Number(tel.userCalibMs))
+        ? Math.round(Number(tel.userCalibMs))
+        : 0;
+    if (partyUserOffsetEl) {
+      partyUserOffsetEl.textContent = `${userOffset > 0 ? '+' : ''}${userOffset}ms`;
+    }
+
+    if (!active || !tel) {
+      if (partyRttMinEl) partyRttMinEl.textContent = '--';
+      if (partyClockJitterEl) partyClockJitterEl.textContent = '--';
+      if (partyPllErrEl) partyPllErrEl.textContent = '--';
+      if (partyResamplePpmEl) partyResamplePpmEl.textContent = '--';
+      if (partyHeadroomEl) partyHeadroomEl.textContent = '--';
+      if (partyHwLatencyEl) partyHwLatencyEl.textContent = '--';
+      if (partyLatencySrcEl) partyLatencySrcEl.textContent = '--';
+      if (partyUnderrunsEl) partyUnderrunsEl.textContent = '0';
+      if (partyResyncsEl) partyResyncsEl.textContent = '0';
+      if (partySegmentsEl) partySegmentsEl.textContent = '0';
+      return;
+    }
+
+    if (partyRttMinEl) {
+      partyRttMinEl.textContent = Number.isFinite(tel.rttMinMs) && tel.rttMinMs > 0 ? `${tel.rttMinMs.toFixed(1)}ms` : '--';
+    }
+    if (partyClockJitterEl) {
+      partyClockJitterEl.textContent = Number.isFinite(tel.clockJitterMs) ? `${tel.clockJitterMs.toFixed(2)}ms` : '--';
+    }
+    if (partyPllErrEl) {
+      partyPllErrEl.textContent = formatSignedMs(tel.pllErrMs, 2);
+    }
+    if (partyResamplePpmEl) {
+      const ppm = Math.round(Number(tel.resamplePpm) || 0);
+      partyResamplePpmEl.textContent = `${ppm > 0 ? '+' : ''}${ppm}ppm`;
+    }
+    if (partyHeadroomEl) {
+      partyHeadroomEl.textContent = `${Math.round(Number(tel.bufferHeadroomMs) || 0)}ms`;
+    }
+    if (partyHwLatencyEl) {
+      partyHwLatencyEl.textContent = Number.isFinite(tel.hwLatencyMs) ? `${tel.hwLatencyMs.toFixed(1)}ms` : '--';
+    }
+    if (partyLatencySrcEl) {
+      partyLatencySrcEl.textContent = tel.latencySource || (snap && snap.latencySource) || '--';
+    }
+    if (partyUnderrunsEl) {
+      partyUnderrunsEl.textContent = String(Number(tel.underruns) || 0);
+    }
+    if (partyResyncsEl) {
+      partyResyncsEl.textContent = String(Number(tel.resyncs) || 0);
+    }
+    if (partySegmentsEl) {
+      partySegmentsEl.textContent = String(Number(tel.segmentsDecoded) || 0);
+    }
+  }
+
   function open() {
     if (!menu) return;
     syncPaletteInputs();
     syncVisualInputs(getSettings());
+    renderPartyTelemetry();
     menu.hidden = false;
   }
 
@@ -432,6 +531,13 @@ export function initDevMenu({ onThemeChanged, onNextPreset }) {
       rendererStatusEl.textContent = `${engineLabel}${profilePart}${presetPart}`;
       if (nextCountdownEl && engine === 'butterchurn' && typeof nextSwapSec === 'number') {
         nextCountdownEl.textContent = `NEXT: ${nextSwapSec}s`;
+      }
+    },
+    updatePartyTelemetry(snap, tel) {
+      if (snap) lastPartySnap = snap;
+      if (tel) lastPartyTel = tel;
+      if (menu && !menu.hidden) {
+        renderPartyTelemetry();
       }
     },
   };
