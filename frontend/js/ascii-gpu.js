@@ -85,9 +85,9 @@ vec3 hsv2rgb(vec3 hsv) {
 
 vec2 applyAudioUV(vec2 uv) {
   // Smooth, hypnotic low-end breathing driven strictly by sub-bass & kick envelopes (zero jitter)
-  float kickDrive = u_beat * 0.62 + u_bass * 0.38;
-  float swellDrive = u_react.y * u_bass * 0.036;
-  float zoom = 1.0 - clamp(u_react.x * kickDrive + swellDrive, 0.0, 0.065);
+  float kickDrive = u_beat * 0.56 + u_bass * 0.44;
+  float swellDrive = u_react.y * u_bass * 0.026;
+  float zoom = 1.0 - clamp(u_react.x * kickDrive + swellDrive, 0.0, 0.045);
   vec2 centered = uv - 0.5;
   vec2 p = centered * zoom + 0.5;
   p.y += u_react.z * (u_bass * 0.72 + u_beat * 0.28);
@@ -96,6 +96,19 @@ vec2 applyAudioUV(vec2 uv) {
 
 float luma(vec3 c) {
   return dot(c, vec3(0.299, 0.587, 0.114));
+}
+
+// Single-pass L1-cached 5-point trimmed-mean frame luminance probe (0 extra passes, 0 FBOs, 0 CPU readback).
+// Dropping the brightest probe prevents a single bright line from falsely dimming dark presets,
+// while reliably catching full-screen haze/washouts or momentary bright surges.
+float probeTrimmedMeanLuma() {
+  float l0 = luma(texture(u_source, vec2(0.24, 0.24)).rgb);
+  float l1 = luma(texture(u_source, vec2(0.76, 0.24)).rgb);
+  float l2 = luma(texture(u_source, vec2(0.50, 0.50)).rgb);
+  float l3 = luma(texture(u_source, vec2(0.24, 0.76)).rgb);
+  float l4 = luma(texture(u_source, vec2(0.76, 0.76)).rgb);
+  float maxL = max(max(max(l0, l1), max(l2, l3)), l4);
+  return (l0 + l1 + l2 + l3 + l4 - maxL) * 0.25;
 }
 
 void main() {
@@ -107,6 +120,12 @@ void main() {
 
   vec3 srcCol = texture(u_source, srcUV).rgb;
   float lum = luma(srcCol);
+
+  // Adaptive anti-washout & flash ceiling inside single pass
+  float bgProbe = probeTrimmedMeanLuma();
+  float washExcess = max(0.0, bgProbe - 0.26);
+  float effBlackFloor = clamp(u_blackFloor + washExcess * 0.48, u_blackFloor, 0.34);
+  float washDamp = 1.0 / (1.0 + washExcess * 1.35);
 
   // Embedded ASCII track title banner mask (Desktop + Mobile, zero cost when inactive)
   float tAlpha = 0.0;
@@ -129,23 +148,23 @@ void main() {
       float rLum = luma(texture(u_source, applyAudioUV(cellCenterUV + vec2(texel.x, 0.0))).rgb);
       float dLum = luma(texture(u_source, applyAudioUV(cellCenterUV - vec2(0.0, texel.y))).rgb);
       float grad = abs(lum - rLum) + abs(lum - dLum);
-      float rawC = max(0.0, grad * u_contourGain + max(0.0, lum - u_blackFloor) * 0.24);
-      val = rawC / (1.0 + u_highlightKnee * rawC);
+      float rawC = max(0.0, grad * u_contourGain + max(0.0, lum - effBlackFloor) * 0.20) * washDamp;
+      val = clamp(rawC / (1.0 + u_highlightKnee * rawC), 0.0, 0.999);
     } else {
-      float invSpan = 1.0 / max(0.35, 1.0 - u_blackFloor);
-      float floored = max(0.0, (lum - u_blackFloor) * invSpan);
+      float invSpan = 1.0 / max(0.35, 1.0 - effBlackFloor);
+      float floored = max(0.0, (lum - effBlackFloor) * invSpan);
       if (floored > 0.001) {
-        // Gentle, bounded bass-driven density breathing (never flashes/strobes)
-        float beatDensity = 1.0 + min(0.20, u_beat * u_beatBoost + u_bass * 0.08);
-        float lifted = pow(floored, u_gamma) * u_contrast * beatDensity;
-        val = (lifted / (1.0 + u_highlightKnee * lifted)) * (1.0 + u_highlightKnee * 0.42);
-        val = clamp(val, 0.0, 0.999);
+        // Gentle, bounded bass-driven density breathing (never flashes or strobes)
+        float beatDensity = 1.0 + min(0.11, u_beat * u_beatBoost + u_bass * 0.045);
+        float lifted = pow(floored, u_gamma) * u_contrast * beatDensity * washDamp;
+        // True Reinhard soft-knee compression prevents bright veils and sudden peak jumps
+        val = clamp(lifted / (1.0 + u_highlightKnee * lifted), 0.0, 0.999);
       }
     }
 
     charIdx = clamp(floor(val * u_charCount), 0.0, u_charCount - 1.0);
 
-    // Space character (index 0) => crisp pure backdrop with zero glyph bleed
+    // Space character (index 0) => crisp pure #000000 backdrop with zero glyph bleed
     if (charIdx < 0.5) {
       fragColor = vec4(u_bg * u_backdropAlpha, u_backdropAlpha);
       return;
@@ -172,12 +191,14 @@ void main() {
       outS = clamp(mix(srcHsv.y, max(srcHsv.y, targetHsv.y * 0.84), themeWeight * 0.55), 0.14, 1.0);
     }
 
-    // Hypnotic low-end luminance lift with strict ceiling (zero high-freq sparkle or whiteout flashes)
-    float swellLift = u_react.y * u_bass * 0.14;
-    float calmBreath = u_react.w * (u_bass * 0.78 + u_energy * 0.22);
-    float beatLift = min(0.24, u_beat * (0.12 + u_beatBoost * 0.20) + u_bass * 0.06 + swellLift + calmBreath);
-    float baseV = mix(pow(val, 0.84), srcHsv.z, 0.40);
-    float outV = clamp(baseV * (0.80 + beatLift), 0.10, 0.92);
+    // Soft-knee luminance ceiling (raw src white cannot bypass highlight compression; zero strobe lift)
+    float swellLift = u_react.y * u_bass * 0.08;
+    float calmBreath = u_react.w * (u_bass * 0.78 + u_energy * 0.22) * 0.65;
+    float beatLift = min(0.12, u_beat * (0.06 + u_beatBoost * 0.14) + u_bass * 0.04 + swellLift + calmBreath);
+    float srcSoft = (srcHsv.z * washDamp) / (1.0 + 0.55 * srcHsv.z);
+    float baseV = mix(pow(val, 0.90), srcSoft, 0.32);
+    float rawV = baseV * (0.82 + beatLift);
+    float outV = clamp(rawV / (1.0 + 0.24 * rawV), 0.08, 0.84);
 
     glyphCol = hsv2rgb(vec3(outH, outS, outV));
   }
@@ -554,7 +575,7 @@ export function createAsciiRenderer(asciiEl) {
           line += ' ';
         } else {
           const lifted = Math.pow(floored, gamma) * contrast;
-          const val = Math.min(0.999, (lifted / (1 + highlightKnee * lifted)) * (1 + highlightKnee * 0.45));
+          const val = Math.min(0.999, lifted / (1 + highlightKnee * lifted));
           line += chars[Math.min(charLen - 1, Math.floor(val * charLen))];
         }
       }

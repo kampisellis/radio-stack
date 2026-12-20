@@ -39,13 +39,14 @@ export function createAudioEngine({
   let captureStreamSource = null;
   let captureStreamObj = null;
   let analysisFilterNode = null;
+  let analysisCompressorNode = null;
   let analysisGainNode = null;
   let analyserNode = null;
   let webAudioBound = false; // true only if createMediaElementSource hijacked audioEl
   let analysisReady = false;
   let routingMode = 'unbound'; // 'unbound' | 'capture-stream' | 'native-ios-unbound' | 'media-element' | 'party-worklet'
-  let currentAnalysisGain = 0.84;
-  let currentAnalysisEQ = { type: 'lowpass', frequency: 1200, Q: 0.75, gain: 0 };
+  let currentAnalysisGain = 0.72;
+  let currentAnalysisEQ = { type: 'highshelf', frequency: 1900, Q: 0.7, gain: -9 };
 
   // Opt-in Party Mode Web Audio nodes (AudioWorklet -> masterGain + analysisFilterNode)
   let partyMode = false;
@@ -447,17 +448,32 @@ export function createAudioEngine({
     if (!analyserNode) {
       analyserNode = audioCtx.createAnalyser();
       analyserNode.fftSize = 512;
-      // Smooth 0.62 time constant tracks deep bass/kick cleanly without nervous high-freq flicker
-      analyserNode.smoothingTimeConstant = 0.62;
+      // Smooth 0.72 time constant tracks sub-bass/kick flow cleanly without nervous flicker
+      analyserNode.smoothingTimeConstant = 0.72;
     }
     if (!analysisFilterNode) {
       analysisFilterNode = audioCtx.createBiquadFilter();
       applyEQParamsToNode(analysisFilterNode, currentAnalysisEQ);
     }
+    if (!analysisCompressorNode && typeof audioCtx.createDynamicsCompressor === 'function') {
+      // Soft-knee dynamics leveler on the parallel analysis branch ONLY (never touches audible playback):
+      // tames sudden 12-18 dB snare/kick/drop surges so Butterchurn's imm/longAvg ratios stay fluid and flash-free.
+      analysisCompressorNode = audioCtx.createDynamicsCompressor();
+      analysisCompressorNode.threshold.value = -24;
+      analysisCompressorNode.knee.value = 20;
+      analysisCompressorNode.ratio.value = 6;
+      analysisCompressorNode.attack.value = 0.008;
+      analysisCompressorNode.release.value = 0.22;
+    }
     if (!analysisGainNode) {
       analysisGainNode = audioCtx.createGain();
       analysisGainNode.gain.value = currentAnalysisGain;
-      analysisFilterNode.connect(analysisGainNode);
+      if (analysisCompressorNode) {
+        analysisFilterNode.connect(analysisCompressorNode);
+        analysisCompressorNode.connect(analysisGainNode);
+      } else {
+        analysisFilterNode.connect(analysisGainNode);
+      }
       analysisGainNode.connect(analyserNode);
     }
   }
@@ -525,6 +541,7 @@ export function createAudioEngine({
       analysisReady = false;
       routingMode = 'unbound';
       analysisFilterNode = null;
+      analysisCompressorNode = null;
       analysisGainNode = null;
       analyserNode = null;
       if (onAnalyserChange) onAnalyserChange(null);
@@ -589,6 +606,14 @@ export function createAudioEngine({
         // Ignore
       }
       analysisFilterNode = null;
+    }
+    if (analysisCompressorNode) {
+      try {
+        analysisCompressorNode.disconnect();
+      } catch (_) {
+        // Ignore
+      }
+      analysisCompressorNode = null;
     }
     if (analysisGainNode) {
       try {

@@ -210,7 +210,7 @@
               EOF
               sed '/^\/\/# sourceMappingURL=/d' tmp/bc/package/dist/isSupported.min.js > "$out/isSupported.min.js"
 
-              # Build deterministic custom curated preset pack (only the exclusive station presets from base/extra/md1/nonMinimal)
+              # Build deterministic custom curated preset pack (only the exclusive station presets from base/extra/md1/nonMinimal/image)
               node --input-type=module - "${./frontend/js/preset-pools.js}" "tmp/presets/package/dist" "$out/butterchurn-presets.min.js" <<'EOF'
               import { readFileSync, writeFileSync } from "node:fs";
               import { join } from "node:path";
@@ -220,7 +220,7 @@
               const [poolsPath, distDir, outPath] = process.argv.slice(2);
               const { STATION_PRESET_POOLS } = await import(pathToFileURL(poolsPath).href);
 
-              const packs = ["base", "extra", "md1", "nonMinimal"];
+              const packs = ["base", "extra", "md1", "nonMinimal", "image"];
               const allPresets = new Map();
               for (const pack of packs) {
                 const code = readFileSync(join(distDir, pack + ".min.js"), "utf8");
@@ -271,6 +271,10 @@
                   if (Number(b.invert || 0) >= 1 || Number(b.solarize || 0) >= 1 || Number(b.brighten || 0) >= 1 || Number(b.gammaadj ?? 1) > 2.05) {
                     throw new Error("Preset failed whiteout safety check: " + name);
                   }
+                  const eelSrc = (preset.init_eqs_eel || "") + "\n" + (preset.frame_eqs_eel || "");
+                  if (/\b(?:invert|solarize|brighten)\s*=/.test(eelSrc)) {
+                    throw new Error("Preset failed dynamic flash/invert EEL safety check: " + name);
+                  }
                   const shaderLen = (preset.warp ? preset.warp.length : 0) + (preset.comp ? preset.comp.length : 0);
                   if (shaderLen > 4800) {
                     throw new Error("Preset exceeded 4800-char shader limit (" + shaderLen + "): " + name);
@@ -310,7 +314,7 @@
               writeFileSync(outPath, bundle, "utf8");
               EOF
 
-              printf '%s\n' 'butterchurn@3.0.0-beta.5+curated-168-v3' > "$out/.stamp"
+              printf '%s\n' 'butterchurn@3.0.0-beta.5+curated-192-v4' > "$out/.stamp"
               runHook postInstall
             '';
 

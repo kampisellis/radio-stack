@@ -1,6 +1,17 @@
 [
   {
     "date": "2026-12-20",
+    "version": "v0.7.4",
+    "title": "Butterchurn Anti-Flash & Washout Optimization — Dynamics-Leveled Visuals, Single-Pass ASCII Guard & 192 Screened Presets",
+    "entries": [
+      "Added a native Web Audio soft-knee DynamicsCompressorNode and gentle highshelf EQ strictly on the parallel analysis branch (zero impact on audible playback or lock-screen continuity), leveling sudden transient spikes so loud punk/hip-hop/psy tracks drive fluid, hypnotic Butterchurn motion without flashes.",
+      "Upgraded the single-pass WebGL2 GPU ASCII shader (zero extra render passes, zero FBOs, zero CPU readbacks) with a higher blackFloor, shadow-crushing toe curve, true Reinhard soft-knee highlight ceiling, and an L1-cached 5-point trimmed-mean washout guard to keep backgrounds deep #000000 and panels/titles readable.",
+      "Tuned Butterchurn for lighter CPU/GPU load and smoother flow: reduced mesh density (20x16 mobile / 32x24 desktop), bypassed redundant GPU-to-2D #canvas blits in opaque ASCII mode, smoothed Flow Speed perceptual scaling, and lengthened crossfade blends (4.0-6.2s) and cycle windows (22-28s).",
+      "Empirically screened all 358 lightweight WASM presets in Headless Chromium: purged 78 flashy, washout, black, or slow presets (including 15 from RIOT and 19 from ASPHALT) and expanded every station to 32 exclusive verified safe presets (192 total, zero overlaps)."
+    ]
+  },
+  {
+    "date": "2026-12-20",
     "version": "v0.7.3",
     "title": "Set & Forget Production Hardening — Fresh Cache Invalidation, Clean Shutdown, Firefox & Party Lock-Screen Resilience",
     "entries": [
