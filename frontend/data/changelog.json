@@ -1,6 +1,17 @@
 [
   {
     "date": "2026-12-20",
+    "version": "v0.7.2",
+    "title": "Party Mode Background Continuity, Mobile Title Card & Contrast, Bold Cicada Icons & Full Android WebAPK",
+    "entries": [
+      "Moved the Party Mode segment fetch, backoff & 401 silent-rejoin loop into the unthrottled Opus Web Worker (zero main-thread hops to AudioWorklet), upgraded the keepalive WAV to a seamless 10s -83.5 dBFS signal for OS MediaSession focus, and hardened visibilitychange / AudioContext auto-resume so Party Mode plays uninterrupted across tab switches and mobile lock screens.",
+      "Restored the clean HTML #title-card (Artist - Title format with dark backdrop and smooth fade-in/out) on narrow/mobile viewports (<=768px) while preserving the giant embedded ASCII track banner on Desktop, and added dark translucent contrast backdrops behind #listeners-container and top action buttons for dense visuals like GROOVE.",
+      "Redesigned all PWA, Apple touch, and favicon icons from the official cicada logo with bolder high-contrast golden linework, vivid crimson eyes, and generous black framing (~56% maskable safe zone, ~60% standard/favicon) with ?v=2 cache-busting.",
+      "Upgraded Android WebAPK installability: immediate Service Worker registration (no missed window load race), versioned network-first app-shell navigation handler (still strictly bypassing /listen/*, /api/*, /party/*, /covers/*, playlists & SSE), and verified separate any/maskable manifest icons."
+    ]
+  },
+  {
+    "date": "2026-12-20",
     "version": "v0.7.1",
     "title": "Hypnotic Bass Visuals, True Flow Speed, Mobile ASCII Titles, Auto-DJ Overlap & PWA Install",
     "entries": [

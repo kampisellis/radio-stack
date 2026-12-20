@@ -4,7 +4,7 @@
 import { isIOSSafari } from './settings.js';
 import { normalizeTrackParts } from './state.js';
 
-const SILENCE_KEEPALIVE_URL = '/assets/silence.wav';
+const SILENCE_KEEPALIVE_URL = '/assets/silence.wav?v=2';
 
 export function createAudioEngine({
   slotEl,
@@ -51,6 +51,7 @@ export function createAudioEngine({
   let partyMode = false;
   let partyMasterGain = null;
   let partyWorkletNode = null;
+  let lastMediaMetadataInit = null;
 
   const ios = isIOSSafari();
 
@@ -132,20 +133,36 @@ export function createAudioEngine({
     rampRafId = window.requestAnimationFrame(stepFrame);
   }
 
+  function applySavedMediaMetadata() {
+    if (!lastMediaMetadataInit || !('mediaSession' in navigator) || typeof window.MediaMetadata !== 'function') {
+      return;
+    }
+    try {
+      navigator.mediaSession.metadata = new window.MediaMetadata(lastMediaMetadataInit);
+    } catch (_) {
+      // Ignore
+    }
+  }
+
   function startPartyKeepalive() {
     if (!keepaliveEl) return;
     try {
-      if (!keepaliveEl.getAttribute('src')) {
+      if (keepaliveEl.getAttribute('src') !== SILENCE_KEEPALIVE_URL) {
         keepaliveEl.src = SILENCE_KEEPALIVE_URL;
       }
       keepaliveEl.loop = true;
       keepaliveEl.muted = false;
       if (!ios) {
-        keepaliveEl.volume = 1.0; // digital-zero PCM WAV produces 0.000 silence while activating Chrome MediaSession service
+        keepaliveEl.volume = 1.0; // 10s ultra-quiet (~-83 dBFS) PCM WAV keeps OS MediaSession & foreground service active
       }
       const p = keepaliveEl.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(() => {});
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (partyMode) {
+            applySavedMediaMetadata();
+            updatePlaybackState();
+          }
+        }).catch(() => {});
       }
     } catch (_) {
       // Ignore keepalive errors
@@ -791,6 +808,14 @@ export function createAudioEngine({
     // Synchronous resume() + silent keepalive <audio> inside user gesture for Android/iOS MediaSession
     ensureAudioContextRunning();
     startPartyKeepalive();
+    applySavedMediaMetadata();
+    if ('mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.playbackState = 'playing';
+      } catch (_) {
+        // Ignore
+      }
+    }
 
     if (createdFreshCtx || !hadGraph) {
       if (onAnalyserChange) onAnalyserChange(analyserNode);
@@ -881,12 +906,20 @@ export function createAudioEngine({
   function setPartyPlaybackStatus(next) {
     if (!partyMode) return;
     setStatus(next);
+    if (next === 'playing') {
+      applySavedMediaMetadata();
+      if (keepaliveEl && keepaliveEl.paused) {
+        startPartyKeepalive();
+      }
+    }
   }
 
   function resumePartyAudioSync() {
     setAudioSessionPlayback();
     if (partyMode) {
       startPartyKeepalive();
+      applySavedMediaMetadata();
+      updatePlaybackState();
     }
     if (!audioCtx || audioCtx.state === 'closed') {
       return Promise.resolve(false);
@@ -907,12 +940,27 @@ export function createAudioEngine({
   // - In Party Mode (or legacy media-element routing), NEVER suspend AudioContext on hide!
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
-      if (!partyMode && !webAudioBound && audioCtx && audioCtx.state === 'running') {
+      if (partyMode || routingMode === 'party-worklet') {
+        // Strictly keep Party Mode AudioContext + keepalive MediaSession running in background / lock screen
+        ensureAudioContextRunning();
+        if (keepaliveEl && keepaliveEl.paused) {
+          startPartyKeepalive();
+        }
+        updatePlaybackState();
+        return;
+      }
+      if (!webAudioBound && audioCtx && audioCtx.state === 'running') {
         audioCtx.suspend().catch(() => {});
       }
     } else if (shouldPlay || partyMode) {
       ensureAudioContextRunning();
-      if (!partyMode && analysisReady && supportsCaptureStream(audioEl) && audioEl && !audioEl.paused) {
+      if (partyMode) {
+        if (keepaliveEl && keepaliveEl.paused) {
+          startPartyKeepalive();
+        }
+        applySavedMediaMetadata();
+        updatePlaybackState();
+      } else if (analysisReady && supportsCaptureStream(audioEl) && audioEl && !audioEl.paused) {
         tapCaptureStreamForAnalysis();
       }
     }
@@ -1087,24 +1135,22 @@ export function createAudioEngine({
     if (artwork.length === 0) {
       try {
         artwork.push(
-          { src: new URL('/icons/icon-512.png', window.location.origin).href, sizes: '512x512', type: 'image/png' },
-          { src: new URL('/icons/icon-192.png', window.location.origin).href, sizes: '192x192', type: 'image/png' },
+          { src: new URL('/icons/icon-512.png?v=2', window.location.origin).href, sizes: '512x512', type: 'image/png' },
+          { src: new URL('/icons/icon-192.png?v=2', window.location.origin).href, sizes: '192x192', type: 'image/png' },
         );
       } catch (_) {
         // Ignore
       }
     }
 
-    try {
-      navigator.mediaSession.metadata = new window.MediaMetadata({
-        title,
-        artist,
-        album,
-        artwork,
-      });
-    } catch (_) {
-      // Ignore
-    }
+    lastMediaMetadataInit = {
+      title,
+      artist,
+      album,
+      artwork,
+    };
+
+    applySavedMediaMetadata();
   }
 
   return {
@@ -1129,6 +1175,7 @@ export function createAudioEngine({
     isPlaying: () => shouldPlay || partyMode,
     isPartyMode: () => partyMode,
     isWebAudioBound: () => webAudioBound,
+    isKeepalivePlaying: () => Boolean(keepaliveEl && !keepaliveEl.paused && !keepaliveEl.ended),
     getRoutingMode: () => routingMode,
     getAudioContext: () => audioCtx,
     getAnalyser: () => analyserNode,

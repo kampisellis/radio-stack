@@ -640,10 +640,15 @@ window.addEventListener('appinstalled', () => {
   if (installBanner) installBanner.hidden = true;
 });
 
-if ('serviceWorker' in navigator && (window.isSecureContext || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
-  });
+if (
+  'serviceWorker' in navigator &&
+  (window.isSecureContext || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+) {
+  // Register immediately (main.js is a deferred ES module after DOM parse; awaiting window 'load'
+  // can miss registration if document.readyState is already 'complete', delaying WebAPK eligibility).
+  navigator.serviceWorker
+    .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+    .catch(() => {});
 }
 
 // --- Station UI & Dropdown ---
@@ -1096,6 +1101,7 @@ window.__RADIO_PARTY__ = {
     isPlaying: audio.isPlaying(),
     isPartyMode: audio.isPartyMode(),
     isWebAudioBound: audio.isWebAudioBound(),
+    keepalivePlaying: audio.isKeepalivePlaying(),
     routingMode: audio.getRoutingMode(),
     volume: audio.getVolume(),
     sampleRate: audio.getAudioContext() ? audio.getAudioContext().sampleRate : 0,

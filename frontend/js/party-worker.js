@@ -1,4 +1,5 @@
-/* party-worker.js — Same-origin ES Module Worker: MGP1 wire parser + vendored WASM Opus decoder */
+/* party-worker.js — Same-origin ES Module Worker: unthrottled background segment fetch loop,
+ * MGP1 wire parser + vendored WASM Opus decoder -> direct zero-copy MessagePort to AudioWorklet */
 
 import { OpusDecoder } from '../vendor/opus-decoder.min.js';
 
@@ -17,6 +18,10 @@ let currentGen = 0;
 let lastSeq = 0;
 let closed = false;
 
+// Unthrottled Worker-owned segment fetch loop state (completely independent of main-thread rAF / visibility throttling)
+let fetchAbort = null;
+let fetchLoopToken = 0;
+
 // Explicit FIFO queue guarantees strict ordering around async decoder.ready / decoder.reset()
 const queue = [];
 let draining = false;
@@ -25,6 +30,44 @@ function readUint64LE(view, offset) {
   const lo = view.getUint32(offset, true);
   const hi = view.getUint32(offset + 4, true);
   return hi * 4294967296 + lo;
+}
+
+function computeStartSeq(headSeq, delayMs, segmentMs) {
+  const h = Number(headSeq) || 1;
+  const lookback = Math.ceil((Number(delayMs) || 2500) / Math.max(100, Number(segmentMs) || 500)) + 1;
+  return Math.max(1, h - lookback);
+}
+
+function abortableSleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal && signal.aborted) {
+      resolve(false);
+      return;
+    }
+    const timer = self.setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      self.clearTimeout(timer);
+      resolve(false);
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
+function stopFetchLoop() {
+  fetchLoopToken += 1;
+  if (fetchAbort) {
+    try {
+      fetchAbort.abort();
+    } catch (_) {
+      // Ignore
+    }
+    fetchAbort = null;
+  }
 }
 
 function parseMGP1(buffer) {
@@ -113,10 +156,333 @@ async function ensureDecoder() {
   return decoder;
 }
 
+async function resetDecoderState() {
+  lastSeq = 0;
+  if (!decoder) return;
+  try {
+    await decoder.reset();
+  } catch (_) {
+    try {
+      decoder.free();
+    } catch (_) {
+      // Ignore
+    }
+    decoder = null;
+    await ensureDecoder();
+  }
+}
+
+async function decodeMGP1Segment(msgGen, reqSeq, buffer, forceDiscontinuityFlag) {
+  if (closed || msgGen !== currentGen) return;
+
+  try {
+    const dec = await ensureDecoder();
+    if (closed || msgGen !== currentGen) return;
+
+    const parsed = parseMGP1(buffer);
+    const wireDiscontinuity = (parsed.flags & FLAG_DISCONTINUITY) !== 0;
+    const seqGap = lastSeq > 0 && parsed.seq !== lastSeq + 1;
+    const forceDiscontinuity = Boolean(forceDiscontinuityFlag);
+    const needDecoderReset = lastSeq > 0 && (wireDiscontinuity || seqGap || forceDiscontinuity);
+
+    if (needDecoderReset) {
+      await dec.reset();
+      if (closed || msgGen !== currentGen) return;
+    }
+
+    const discontinuity = lastSeq === 0 || wireDiscontinuity || seqGap || forceDiscontinuity;
+    const decoded = dec.decodeFrames(parsed.frames);
+
+    if (!decoded || !decoded.channelData || decoded.channelData.length === 0 || decoded.samplesDecoded <= 0) {
+      self.postMessage({
+        type: 'decode-error',
+        gen: msgGen,
+        seq: parsed.seq,
+        message: 'Opus decoder returned 0 samples',
+      });
+      return;
+    }
+
+    const leftArr = decoded.channelData[0];
+    const rightArr = decoded.channelData.length > 1 ? decoded.channelData[1] : leftArr.slice();
+    const leftBuf = ensureStandaloneBuffer(leftArr, null);
+    const rightBuf = ensureStandaloneBuffer(rightArr, leftBuf);
+
+    lastSeq = parsed.seq;
+
+    if (workletPort) {
+      workletPort.postMessage(
+        {
+          type: 'pcm',
+          gen: msgGen,
+          seq: parsed.seq,
+          flags: parsed.flags,
+          startSample: parsed.startSample,
+          captureMonoMs: parsed.captureMonoMs,
+          samplesDecoded: decoded.samplesDecoded,
+          discontinuity,
+          left: leftBuf,
+          right: rightBuf,
+        },
+        [leftBuf, rightBuf],
+      );
+    }
+
+    self.postMessage({
+      type: 'decoded',
+      gen: msgGen,
+      seq: parsed.seq,
+      samplesDecoded: decoded.samplesDecoded,
+      captureMonoMs: parsed.captureMonoMs,
+      discontinuity,
+      decodeErrors: Array.isArray(decoded.errors) ? decoded.errors.length : 0,
+    });
+  } catch (err) {
+    self.postMessage({
+      type: 'decode-error',
+      gen: msgGen,
+      seq: Number(reqSeq) || 0,
+      message: err && err.message ? err.message : String(err),
+    });
+  }
+}
+
+async function apiJoinInWorker(stationSlug, prevSid, signal) {
+  const res = await fetch(`/api/party/${encodeURIComponent(stationSlug)}/join`, {
+    method: 'POST',
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ prev_sid: prevSid || '' }),
+    signal,
+  });
+  let data = null;
+  try {
+    data = await res.json();
+  } catch (_) {
+    // Non-JSON body
+  }
+  if (!res.ok) {
+    const msg = (data && typeof data.error === 'string' && data.error) || `Party join failed (${res.status})`;
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+async function runFetchLoop(gen, token, params, signal) {
+  const stationSlug = params.stationSlug || '';
+  let sid = params.sid || '';
+  let epochId = params.epochId || '';
+  let segMs = Number(params.segMs) > 0 ? Number(params.segMs) : 500;
+  let targetDelayMs = Number(params.targetDelayMs) > 0 ? Number(params.targetDelayMs) : 2500;
+  let nextSeq = Number(params.nextSeq) > 0 ? Number(params.nextSeq) : 1;
+  let forceDiscontinuity = params.forceDiscontinuity !== false;
+  let needRejoin = Boolean(params.forceRejoinFirst);
+  let backoffMs = 120;
+
+  while (!closed && gen === currentGen && token === fetchLoopToken && !signal.aborted) {
+    try {
+      if (needRejoin || !sid) {
+        self.postMessage({
+          type: 'fetch-status',
+          gen,
+          status: 'reconnecting',
+          detail: 'rejoining party session...',
+        });
+        const joinData = await apiJoinInWorker(stationSlug, sid, signal);
+        if (closed || gen !== currentGen || token !== fetchLoopToken || signal.aborted) return;
+
+        const prevHead = nextSeq;
+        sid = (joinData && joinData.sid) || '';
+        const newEpoch = (joinData && joinData.epoch_id) || epochId;
+        const epochChanged = Boolean(newEpoch && epochId && newEpoch !== epochId);
+        let resetWorklet = false;
+
+        if (Number(joinData && joinData.seg_ms) > 0) {
+          segMs = Number(joinData.seg_ms);
+        }
+        if (Number(joinData && joinData.target_delay_ms) > 0) {
+          targetDelayMs = Number(joinData.target_delay_ms);
+        }
+
+        const headSeq = Number(joinData && joinData.head_seq) || 0;
+        if (epochChanged) {
+          epochId = newEpoch;
+          nextSeq = computeStartSeq(headSeq, targetDelayMs, segMs);
+          forceDiscontinuity = true;
+          resetWorklet = true;
+          await resetDecoderState();
+        } else if (headSeq > 0 && prevHead < headSeq - 24) {
+          nextSeq = computeStartSeq(headSeq, targetDelayMs, segMs);
+          forceDiscontinuity = true;
+        } else if (newEpoch && !epochId) {
+          epochId = newEpoch;
+        }
+
+        self.postMessage({
+          type: 'session-rejoined',
+          gen,
+          sid,
+          epochId,
+          segMs,
+          targetDelayMs,
+          partyListeners: Number(joinData && joinData.party_listeners) || 0,
+          epochChanged,
+          resetWorklet,
+        });
+
+        needRejoin = false;
+        backoffMs = 120;
+        self.postMessage({
+          type: 'fetch-status',
+          gen,
+          status: 'buffering',
+          detail: '',
+        });
+      }
+
+      const reqSeq = nextSeq;
+      const url = `/api/party/${encodeURIComponent(stationSlug)}/seg/${reqSeq}`;
+      const res = await fetch(url, {
+        method: 'GET',
+        cache: 'no-store',
+        headers: {
+          'X-Party-Session': sid,
+        },
+        signal,
+      });
+
+      if (closed || gen !== currentGen || token !== fetchLoopToken || signal.aborted) return;
+
+      const hdrEpoch = res.headers.get('X-Party-Epoch-ID');
+      if (hdrEpoch && epochId && hdrEpoch !== epochId) {
+        epochId = hdrEpoch;
+        needRejoin = true;
+        forceDiscontinuity = true;
+        await resetDecoderState();
+        self.postMessage({
+          type: 'epoch-changed',
+          gen,
+          epochId,
+        });
+        continue;
+      }
+
+      const hdrHeadRaw = res.headers.get('X-Party-Head-Seq');
+      const hdrHeadSeq = hdrHeadRaw ? Number(hdrHeadRaw) : 0;
+
+      if (res.status === 200) {
+        const buf = await res.arrayBuffer();
+        if (closed || gen !== currentGen || token !== fetchLoopToken || signal.aborted) return;
+
+        if (buf.byteLength >= WIRE_HEADER_SIZE) {
+          await decodeMGP1Segment(gen, reqSeq, buf, forceDiscontinuity);
+          forceDiscontinuity = false;
+        }
+
+        nextSeq = reqSeq + 1;
+        backoffMs = 120;
+        continue;
+      }
+
+      if (res.status === 410) {
+        // Segment expired — resync cleanly to X-Party-Head-Seq
+        let headSeq = hdrHeadSeq;
+        if (!headSeq) {
+          try {
+            const body = await res.json();
+            headSeq = Number(body && body.head_seq) || 0;
+          } catch (_) {
+            // Ignore
+          }
+        }
+        const targetStart = headSeq > 0 ? computeStartSeq(headSeq, targetDelayMs, segMs) : reqSeq + 1;
+        nextSeq = headSeq > 0 ? Math.min(headSeq, Math.max(reqSeq + 1, targetStart)) : reqSeq + 1;
+        forceDiscontinuity = true;
+        backoffMs = 120;
+        continue;
+      }
+
+      if (res.status === 401) {
+        // IP changed (Wi-Fi <-> 5G handoff) or session TTL expired — silent rejoin right inside Worker
+        needRejoin = true;
+        backoffMs = 120;
+        self.postMessage({ type: 'session-handoff', gen });
+        continue;
+      }
+
+      if (res.status === 404) {
+        // Future/out-of-range seq (e.g. ingest pipeline restarted and reset seq counter)
+        if (hdrHeadSeq > 0) {
+          nextSeq = computeStartSeq(hdrHeadSeq, targetDelayMs, segMs);
+          forceDiscontinuity = true;
+          await resetDecoderState();
+          self.postMessage({ type: 'reset-worklet', gen });
+          backoffMs = 120;
+          continue;
+        }
+        const ok = await abortableSleep(backoffMs, signal);
+        if (!ok) return;
+        backoffMs = Math.min(2000, Math.round(backoffMs * 1.5));
+        continue;
+      }
+
+      if (res.status === 503) {
+        // SegNotYet after bounded long-poll or transient ingest restart — unthrottled Worker retry
+        if (hdrHeadSeq > 0 && hdrHeadSeq > reqSeq + 8) {
+          nextSeq = computeStartSeq(hdrHeadSeq, targetDelayMs, segMs);
+          forceDiscontinuity = true;
+          backoffMs = 120;
+          continue;
+        }
+        const ok = await abortableSleep(backoffMs, signal);
+        if (!ok) return;
+        backoffMs = Math.min(1500, Math.round(backoffMs * 1.35));
+        continue;
+      }
+
+      if (res.status === 403 || res.status === 429) {
+        self.postMessage({
+          type: 'fetch-status',
+          gen,
+          status: 'reconnecting',
+          detail: `Party stream rejected (${res.status})`,
+        });
+        const ok = await abortableSleep(Math.max(1500, backoffMs), signal);
+        if (!ok) return;
+        backoffMs = Math.min(5000, backoffMs * 2);
+        continue;
+      }
+
+      const ok = await abortableSleep(backoffMs, signal);
+      if (!ok) return;
+      backoffMs = Math.min(2500, Math.round(backoffMs * 1.5));
+    } catch (err) {
+      if (closed || gen !== currentGen || token !== fetchLoopToken || signal.aborted || (err && err.name === 'AbortError')) {
+        return;
+      }
+      self.postMessage({
+        type: 'fetch-status',
+        gen,
+        status: 'reconnecting',
+        detail: 'network interrupted — retrying...',
+      });
+      const ok = await abortableSleep(backoffMs, signal);
+      if (!ok) return;
+      backoffMs = Math.min(2500, Math.round(backoffMs * 1.5));
+    }
+  }
+}
+
 async function handleMessage(msg) {
   if (!msg || typeof msg !== 'object') return;
 
   if (msg.type === 'init') {
+    stopFetchLoop();
     closed = false;
     currentGen = Number(msg.gen) || 0;
     lastSeq = 0;
@@ -144,29 +510,36 @@ async function handleMessage(msg) {
     return;
   }
 
+  if (msg.type === 'stop-fetch') {
+    stopFetchLoop();
+    return;
+  }
+
+  if (msg.type === 'start-fetch') {
+    if (closed) return;
+    const msgGen = Number(msg.gen) || 0;
+    if (msgGen !== currentGen) return;
+    stopFetchLoop();
+    await ensureDecoder();
+    if (closed || msgGen !== currentGen) return;
+    const ctrl = new AbortController();
+    fetchAbort = ctrl;
+    const token = fetchLoopToken;
+    runFetchLoop(msgGen, token, msg, ctrl.signal);
+    return;
+  }
+
   if (msg.type === 'reset') {
+    stopFetchLoop();
     const nextGen = Number(msg.gen) || currentGen;
     currentGen = nextGen;
-    lastSeq = 0;
-    if (decoder) {
-      try {
-        await decoder.reset();
-      } catch (_) {
-        // Recreate cleanly if reset fails
-        try {
-          decoder.free();
-        } catch (_) {
-          // Ignore
-        }
-        decoder = null;
-        await ensureDecoder();
-      }
-    }
+    await resetDecoderState();
     self.postMessage({ type: 'reset-ack', gen: currentGen });
     return;
   }
 
   if (msg.type === 'close') {
+    stopFetchLoop();
     closed = true;
     currentGen += 1;
     lastSeq = 0;
@@ -190,80 +563,7 @@ async function handleMessage(msg) {
   }
 
   if (msg.type === 'decode') {
-    if (closed) return;
-    const msgGen = Number(msg.gen) || 0;
-    if (msgGen !== currentGen) return;
-
-    try {
-      const dec = await ensureDecoder();
-      if (closed || msgGen !== currentGen) return;
-
-      const parsed = parseMGP1(msg.buffer);
-      const wireDiscontinuity = (parsed.flags & FLAG_DISCONTINUITY) !== 0;
-      const seqGap = lastSeq > 0 && parsed.seq !== lastSeq + 1;
-      const forceDiscontinuity = Boolean(msg.forceDiscontinuity);
-      const needDecoderReset = lastSeq > 0 && (wireDiscontinuity || seqGap || forceDiscontinuity);
-
-      if (needDecoderReset) {
-        await dec.reset();
-        if (closed || msgGen !== currentGen) return;
-      }
-
-      const discontinuity = lastSeq === 0 || wireDiscontinuity || seqGap || forceDiscontinuity;
-      const decoded = dec.decodeFrames(parsed.frames);
-
-      if (!decoded || !decoded.channelData || decoded.channelData.length === 0 || decoded.samplesDecoded <= 0) {
-        self.postMessage({
-          type: 'decode-error',
-          gen: msgGen,
-          seq: parsed.seq,
-          message: 'Opus decoder returned 0 samples',
-        });
-        return;
-      }
-
-      const leftArr = decoded.channelData[0];
-      const rightArr = decoded.channelData.length > 1 ? decoded.channelData[1] : leftArr.slice();
-      const leftBuf = ensureStandaloneBuffer(leftArr, null);
-      const rightBuf = ensureStandaloneBuffer(rightArr, leftBuf);
-
-      lastSeq = parsed.seq;
-
-      if (workletPort) {
-        workletPort.postMessage(
-          {
-            type: 'pcm',
-            gen: msgGen,
-            seq: parsed.seq,
-            flags: parsed.flags,
-            startSample: parsed.startSample,
-            captureMonoMs: parsed.captureMonoMs,
-            samplesDecoded: decoded.samplesDecoded,
-            discontinuity,
-            left: leftBuf,
-            right: rightBuf,
-          },
-          [leftBuf, rightBuf],
-        );
-      }
-
-      self.postMessage({
-        type: 'decoded',
-        gen: msgGen,
-        seq: parsed.seq,
-        samplesDecoded: decoded.samplesDecoded,
-        captureMonoMs: parsed.captureMonoMs,
-        discontinuity,
-        decodeErrors: Array.isArray(decoded.errors) ? decoded.errors.length : 0,
-      });
-    } catch (err) {
-      self.postMessage({
-        type: 'decode-error',
-        gen: msgGen,
-        seq: Number(msg.seq) || 0,
-        message: err && err.message ? err.message : String(err),
-      });
-    }
+    await decodeMGP1Segment(Number(msg.gen) || 0, msg.seq, msg.buffer, msg.forceDiscontinuity);
   }
 }
 
@@ -284,15 +584,20 @@ self.onmessage = (ev) => {
   const msg = ev.data;
   if (!msg || typeof msg !== 'object') return;
 
-  // On reset/close, immediately drop queued decode jobs from superseded generations
+  // On reset/close/stop-fetch, immediately cancel active worker fetches and drop superseded jobs
   if (msg.type === 'reset') {
+    stopFetchLoop();
     const nextGen = Number(msg.gen) || currentGen;
     for (let i = queue.length - 1; i >= 0; i--) {
-      if (queue[i].type === 'decode' && (Number(queue[i].gen) || 0) !== nextGen) {
+      const t = queue[i].type;
+      if ((t === 'decode' || t === 'start-fetch') && (Number(queue[i].gen) || 0) !== nextGen) {
         queue.splice(i, 1);
       }
     }
+  } else if (msg.type === 'stop-fetch') {
+    stopFetchLoop();
   } else if (msg.type === 'close') {
+    stopFetchLoop();
     queue.length = 0;
   }
 

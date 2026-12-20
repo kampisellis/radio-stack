@@ -103,6 +103,7 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
     this.lastPlayoutMonoMs = 0;
     this.underruns = 0;
     this.resyncs = 0;
+    this.framesProcessed = 0;
     this.workerPort = null;
 
     this.port.onmessage = (ev) => this.handleControlMessage(ev.data);
@@ -135,6 +136,7 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
     this.lastPlayoutMonoMs = 0;
     this.underruns = 0;
     this.resyncs = 0;
+    this.framesProcessed = 0;
   }
 
   handleControlMessage(msg) {
@@ -390,6 +392,7 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
       underruns: this.underruns,
       resyncs: this.resyncs,
       playoutMonoMs: this.lastPlayoutMonoMs,
+      framesProcessed: this.framesProcessed,
     });
   }
 
@@ -643,6 +646,7 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
     }
     this.lastOutL = outL[n - 1];
     this.lastOutR = outR ? outR[n - 1] : this.lastOutL;
+    this.framesProcessed += n;
     this.lastHeadroomMs = Math.max(0, (this.writePos - this.readPos) / SAMPLES_PER_MS);
     const curPlayoutMs = this.getCaptureMsAt(this.readPos);
     if (Number.isFinite(curPlayoutMs)) {

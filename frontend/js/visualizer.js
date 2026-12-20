@@ -3,7 +3,7 @@
 import { isTouchDevice } from './settings.js';
 import { createAsciiRenderer } from './ascii-gpu.js';
 import { STATION_PRESET_POOLS } from './preset-pools.js';
-import { normalizeTrackParts } from './state.js';
+import { normalizeTrackParts, formatTrackShort } from './state.js';
 
 const TITLE_CARD_DURATION_MS = 7800;
 const ASCII_BANNER_FADE_IN_MS = 1400;
@@ -1416,7 +1416,7 @@ export function createVisualizer({
   // --- Desktop In-Visualization Giant ASCII Track Banner ---
 
   function getBannerAlpha() {
-    if (!titleCardEnabled || !bannerStartMs || (!bannerPrimary && !bannerSecondary)) return 0;
+    if (!titleCardEnabled || isNarrowViewport() || !bannerStartMs || (!bannerPrimary && !bannerSecondary)) return 0;
     const elapsed = performance.now() - bannerStartMs;
     if (elapsed < 0 || elapsed >= ASCII_BANNER_TOTAL_MS) return 0;
     if (elapsed < ASCII_BANNER_FADE_IN_MS) {
@@ -1885,14 +1885,21 @@ export function createVisualizer({
 
   // --- Title Card & In-Visualization ASCII Track Banner ---
 
+  let titleCardFadeTimer = null;
+
   function hideTitleCard() {
     bannerStartMs = 0;
     if (titleCardTimer !== null) {
       window.clearTimeout(titleCardTimer);
       titleCardTimer = null;
     }
+    if (titleCardFadeTimer !== null) {
+      window.clearTimeout(titleCardFadeTimer);
+      titleCardFadeTimer = null;
+    }
     if (titleCardEl) {
       titleCardEl.classList.remove('visible');
+      titleCardEl.hidden = true;
     }
   }
 
@@ -1911,9 +1918,9 @@ export function createVisualizer({
     lastTrackKey = key;
 
     const eff = resolveEffectiveMode();
-    // Embed track title directly inside the ASCII visualization on BOTH Desktop and Mobile
-    // whenever ASCII/Hybrid visualization is active (HTML #title-card only for pure fluid mode).
-    const useAsciiBanner = eff === 'ascii' || eff === 'hybrid';
+    // Desktop (>768px) in ASCII/Hybrid mode renders the embedded giant ASCII title inside the visualization.
+    // Mobile / narrow screens (<=768px) and pure Fluid mode display the clean HTML #title-card (Artist - Title).
+    const useAsciiBanner = !isNarrowViewport() && (eff === 'ascii' || eff === 'hybrid');
 
     if (useAsciiBanner) {
       bannerPrimary = title || artist || stationName;
@@ -1921,6 +1928,14 @@ export function createVisualizer({
       bannerCacheKey = '';
       bannerStartMs = performance.now();
 
+      if (titleCardTimer !== null) {
+        window.clearTimeout(titleCardTimer);
+        titleCardTimer = null;
+      }
+      if (titleCardFadeTimer !== null) {
+        window.clearTimeout(titleCardFadeTimer);
+        titleCardFadeTimer = null;
+      }
       if (titleCardEl) {
         titleCardEl.classList.remove('visible');
         titleCardEl.hidden = true;
@@ -1930,14 +1945,23 @@ export function createVisualizer({
 
     bannerStartMs = 0;
     if (!titleCardEl) return;
+    if (titleCardFadeTimer !== null) {
+      window.clearTimeout(titleCardFadeTimer);
+      titleCardFadeTimer = null;
+    }
+
+    const formattedTrack = formatTrackShort(nowPlaying) || stationName || 'LIVE SIGNAL';
     if (titleCardStationEl) titleCardStationEl.textContent = stationName ? `[ ${stationName} ]` : '[ LIVE ]';
-    if (titleCardArtistEl) titleCardArtistEl.textContent = title || artist || stationName || 'LIVE SIGNAL';
-    if (titleCardTrackEl) titleCardTrackEl.textContent = title && artist ? artist : '';
+    if (titleCardArtistEl) titleCardArtistEl.textContent = formattedTrack;
+    if (titleCardTrackEl) {
+      titleCardTrackEl.textContent = '';
+      titleCardTrackEl.hidden = true;
+    }
 
     titleCardEl.hidden = false;
     titleCardEl.classList.remove('visible');
     window.requestAnimationFrame(() => {
-      if (titleCardEnabled) {
+      if (titleCardEnabled && titleCardEl && !titleCardEl.hidden) {
         titleCardEl.classList.add('visible');
       }
     });
@@ -1945,7 +1969,15 @@ export function createVisualizer({
     if (titleCardTimer !== null) window.clearTimeout(titleCardTimer);
     titleCardTimer = window.setTimeout(() => {
       titleCardTimer = null;
-      if (titleCardEl) titleCardEl.classList.remove('visible');
+      if (titleCardEl) {
+        titleCardEl.classList.remove('visible');
+        titleCardFadeTimer = window.setTimeout(() => {
+          titleCardFadeTimer = null;
+          if (titleCardEl && !titleCardEl.classList.contains('visible')) {
+            titleCardEl.hidden = true;
+          }
+        }, 900);
+      }
     }, TITLE_CARD_DURATION_MS);
   }
 
@@ -2153,7 +2185,8 @@ export function createVisualizer({
         cellH: metrics.cellH,
         bannerActive: alpha > 0.005,
         bannerAlpha: alpha,
-        bannerMode: eff === 'ascii' || eff === 'hybrid' ? 'ascii' : eff === 'fluid' ? 'html' : 'none',
+        bannerMode: !isNarrowViewport() && (eff === 'ascii' || eff === 'hybrid') ? 'ascii' : eff !== 'off' ? 'html' : 'none',
+        titleCardVisible: Boolean(titleCardEl && !titleCardEl.hidden && titleCardEl.classList.contains('visible')),
         safeLeftCol: corridor.safeLeftCol,
         safeRightCol: corridor.safeRightCol,
         safeWidthCols: corridor.safeWidthCols,

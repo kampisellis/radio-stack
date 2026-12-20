@@ -204,6 +204,7 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onBee
     lastSeq: 0,
     segmentsDecoded: 0,
     decodeErrors: 0,
+    framesProcessed: 0,
   };
 
   function getAudioContextState() {
@@ -971,36 +972,7 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onBee
     }
   }
 
-  async function silentRejoin(gen, signal) {
-    const prev = sid;
-    const joinData = await apiJoin(stationSlug, prev, signal);
-    if (!active || gen !== sessionGen) {
-      if (joinData && joinData.sid) apiLeaveKeepalive(joinData.sid);
-      return false;
-    }
-    const prevHead = nextSeq;
-    sid = joinData.sid || '';
-    if (joinData.epoch_id && joinData.epoch_id !== epochId) {
-      epochId = joinData.epoch_id;
-      nextSeq = computeStartSeq(joinData.head_seq, targetDelayMs, segMs);
-      forceDiscontinuity = true;
-      resetPipelineBuffers(gen);
-    } else if (Number(joinData.head_seq) > 0 && prevHead < Number(joinData.head_seq) - 24) {
-      nextSeq = computeStartSeq(joinData.head_seq, targetDelayMs, segMs);
-      forceDiscontinuity = true;
-    }
-    partyListeners = Number(joinData.party_listeners) || partyListeners;
-    return true;
-  }
-
-  function resetPipelineBuffers(gen, { resetClock = false } = {}) {
-    if (worker) {
-      try {
-        worker.postMessage({ type: 'reset', gen });
-      } catch (_) {
-        // Ignore
-      }
-    }
+  function resetWorkletBuffers(gen, { resetClock = false } = {}) {
     if (workletNode) {
       try {
         workletNode.port.postMessage({
@@ -1016,160 +988,109 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onBee
     }
   }
 
-  function handleServerEpochChange(gen) {
-    if (!active || gen !== sessionGen) return;
-    abortControllerSafe(fetchAbort);
-    resetPipelineBuffers(gen);
-    fetchAbort = new AbortController();
-    runSegmentFetchLoop(gen, fetchAbort.signal, { forceRejoinFirst: true });
-  }
-
-  // --- Segment Fetch Loop ---
-
-  async function runSegmentFetchLoop(gen, signal, { forceRejoinFirst = false } = {}) {
-    let backoffMs = 150;
-    let needRejoin = forceRejoinFirst;
-
-    while (active && gen === sessionGen && !signal.aborted) {
+  function resetPipelineBuffers(gen, { resetClock = false } = {}) {
+    if (worker) {
       try {
-        if (needRejoin || !sid) {
-          emitState('reconnecting', 'rejoining party session...');
-          const ok = await silentRejoin(gen, signal);
-          if (!ok) return;
-          needRejoin = false;
-          backoffMs = 150;
-          emitState('buffering');
-        }
-
-        const reqSeq = nextSeq;
-        const url = `/api/party/${encodeURIComponent(stationSlug)}/seg/${reqSeq}`;
-        const res = await fetch(url, {
-          method: 'GET',
-          cache: 'no-store',
-          headers: {
-            'X-Party-Session': sid,
-          },
-          signal,
-        });
-
-        if (!active || gen !== sessionGen || signal.aborted) return;
-
-        const hdrEpoch = res.headers.get('X-Party-Epoch-ID');
-        if (hdrEpoch && epochId && hdrEpoch !== epochId) {
-          // Server rebooted under a new epoch — resync clock and rejoin cleanly
-          epochId = hdrEpoch;
-          needRejoin = true;
-          clockSynced = false;
-          resetPipelineBuffers(gen, { resetClock: true });
-          await initialClockSync(gen, signal);
-          continue;
-        }
-
-        const hdrHeadRaw = res.headers.get('X-Party-Head-Seq');
-        const hdrHeadSeq = hdrHeadRaw ? Number(hdrHeadRaw) : 0;
-
-        if (res.status === 200) {
-          const buf = await res.arrayBuffer();
-          if (!active || gen !== sessionGen || signal.aborted) return;
-
-          if (worker && buf.byteLength >= 32) {
-            worker.postMessage(
-              {
-                type: 'decode',
-                gen,
-                seq: reqSeq,
-                buffer: buf,
-                forceDiscontinuity,
-              },
-              [buf],
-            );
-            forceDiscontinuity = false;
-            telemetry.lastSeq = reqSeq;
-          }
-
-          nextSeq = reqSeq + 1;
-          backoffMs = 150;
-          continue;
-        }
-
-        if (res.status === 410) {
-          // Segment expired — resync cleanly to X-Party-Head-Seq
-          let headSeq = hdrHeadSeq;
-          if (!headSeq) {
-            try {
-              const body = await res.json();
-              headSeq = Number(body && body.head_seq) || 0;
-            } catch (_) {
-              // Ignore
-            }
-          }
-          const targetStart = headSeq > 0 ? computeStartSeq(headSeq, targetDelayMs, segMs) : reqSeq + 1;
-          nextSeq = headSeq > 0 ? Math.min(headSeq, Math.max(reqSeq + 1, targetStart)) : reqSeq + 1;
-          forceDiscontinuity = true;
-          backoffMs = 150;
-          continue;
-        }
-
-        if (res.status === 401) {
-          // IP changed (Wi-Fi <-> 5G handoff) or session TTL expired — silent re-POST /join + fast clock burst
-          needRejoin = true;
-          backoffMs = 150;
-          triggerFastClockReburst(gen, 'session-handoff');
-          continue;
-        }
-
-        if (res.status === 404) {
-          // Future/out-of-range seq (e.g. ingest pipeline restarted and reset seq counter)
-          if (hdrHeadSeq > 0) {
-            nextSeq = computeStartSeq(hdrHeadSeq, targetDelayMs, segMs);
-            forceDiscontinuity = true;
-            resetPipelineBuffers(gen);
-            backoffMs = 150;
-            continue;
-          }
-          const ok = await abortableSleep(backoffMs, signal);
-          if (!ok) return;
-          backoffMs = Math.min(2000, Math.round(backoffMs * 1.5));
-          continue;
-        }
-
-        if (res.status === 503) {
-          // SegNotYet after bounded long-poll or transient ingest restart — idempotent retry
-          if (hdrHeadSeq > 0 && hdrHeadSeq > reqSeq + 8) {
-            nextSeq = computeStartSeq(hdrHeadSeq, targetDelayMs, segMs);
-            forceDiscontinuity = true;
-            backoffMs = 150;
-            continue;
-          }
-          const ok = await abortableSleep(backoffMs, signal);
-          if (!ok) return;
-          backoffMs = Math.min(2000, Math.round(backoffMs * 1.4));
-          continue;
-        }
-
-        if (res.status === 403 || res.status === 429) {
-          console.warn('[party]', `Party stream rejected (${res.status})`);
-          emitState('reconnecting', `Party stream rejected (${res.status})`);
-          const ok = await abortableSleep(Math.max(1500, backoffMs), signal);
-          if (!ok) return;
-          backoffMs = Math.min(5000, backoffMs * 2);
-          continue;
-        }
-
-        // Other unexpected status — back off and retry idempotently
-        const ok = await abortableSleep(backoffMs, signal);
-        if (!ok) return;
-        backoffMs = Math.min(2500, Math.round(backoffMs * 1.5));
-      } catch (err) {
-        if (!active || gen !== sessionGen || signal.aborted || (err && err.name === 'AbortError')) {
-          return;
-        }
-        emitState('reconnecting', 'network interrupted — retrying...');
-        const ok = await abortableSleep(backoffMs, signal);
-        if (!ok) return;
-        backoffMs = Math.min(2500, Math.round(backoffMs * 1.5));
+        worker.postMessage({ type: 'reset', gen });
+      } catch (_) {
+        // Ignore
       }
     }
+    resetWorkletBuffers(gen, { resetClock });
+  }
+
+  function startWorkerFetchLoop(gen, { forceRejoinFirst = false } = {}) {
+    if (!worker || !active || gen !== sessionGen) return;
+    try {
+      worker.postMessage({
+        type: 'start-fetch',
+        gen,
+        stationSlug,
+        sid,
+        epochId,
+        nextSeq,
+        segMs,
+        targetDelayMs,
+        forceDiscontinuity,
+        forceRejoinFirst,
+      });
+      forceDiscontinuity = false;
+    } catch (_) {
+      // Ignore terminated worker
+    }
+  }
+
+  function bindWorkerMessages(w, gen, { onReady = null, onFatal = null } = {}) {
+    w.onmessage = (ev) => {
+      const m = ev.data;
+      if (!m || typeof m !== 'object') return;
+      const msgGen = Number(m.gen) || 0;
+
+      if (m.type === 'ready' && msgGen === gen) {
+        if (onReady) onReady();
+        return;
+      }
+      if (m.type === 'error' && m.fatal) {
+        if (onFatal) onFatal(new Error(m.message || 'Opus WASM worker failed to initialize'));
+        return;
+      }
+      if (!active || msgGen !== sessionGen) return;
+
+      if (m.type === 'decoded') {
+        telemetry.segmentsDecoded += 1;
+        if (Number(m.seq) > 0) telemetry.lastSeq = Number(m.seq);
+        if (m.decodeErrors) telemetry.decodeErrors += m.decodeErrors;
+        return;
+      }
+      if (m.type === 'decode-error') {
+        telemetry.decodeErrors += 1;
+        return;
+      }
+      if (m.type === 'fetch-status') {
+        if (m.status === 'reconnecting') {
+          emitState('reconnecting', m.detail || 'reconnecting...');
+        } else if (m.status === 'buffering' && status !== 'playing') {
+          emitState('buffering', m.detail || '');
+        }
+        return;
+      }
+      if (m.type === 'session-rejoined') {
+        if (m.sid) sid = m.sid;
+        if (m.epochId) epochId = m.epochId;
+        if (Number(m.segMs) > 0) segMs = Number(m.segMs);
+        if (Number(m.targetDelayMs) > 0) targetDelayMs = Number(m.targetDelayMs);
+        if (Number(m.partyListeners) > 0) partyListeners = Number(m.partyListeners);
+        if (m.resetWorklet) {
+          resetWorkletBuffers(gen, { resetClock: Boolean(m.epochChanged) });
+        }
+        if (m.epochChanged && !document.hidden) {
+          triggerFastClockReburst(gen, 'epoch-change', { recalibrateAnchor: false, force: true });
+        }
+        return;
+      }
+      if (m.type === 'session-handoff') {
+        if (!document.hidden) {
+          triggerFastClockReburst(gen, 'session-handoff');
+        }
+        return;
+      }
+      if (m.type === 'epoch-changed') {
+        if (m.epochId) epochId = m.epochId;
+        clockSynced = false;
+        resetWorkletBuffers(gen, { resetClock: true });
+        triggerFastClockReburst(gen, 'epoch-change', { recalibrateAnchor: false, force: true });
+        return;
+      }
+      if (m.type === 'reset-worklet') {
+        resetWorkletBuffers(gen);
+      }
+    };
+  }
+
+  function handleServerEpochChange(gen) {
+    if (!active || gen !== sessionGen) return;
+    resetPipelineBuffers(gen);
+    startWorkerFetchLoop(gen, { forceRejoinFirst: true });
   }
 
   // --- Silent iOS Interruption Auto-Recovery (0 popups) ---
@@ -1279,11 +1200,10 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onBee
           pushClockAnchor({ snap: true, sampleNew: true });
         }
       } else if (next === 'interrupted' || next === 'suspended') {
-        // Arm silent one-shot document gesture recovery in case OS requires a tap after interruption
+        // Always attempt silent automatic resume (even while hidden/locked), and arm one-shot
+        // document gesture recovery in case OS (e.g. iOS Safari deep sleep) requires a tap.
         armGestureResume(gen);
-        if (!document.hidden) {
-          audio.resumePartyAudioSync();
-        }
+        audio.resumePartyAudioSync();
       }
     };
     ctx.addEventListener('statechange', stateChangeHandler);
@@ -1308,6 +1228,9 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onBee
       telemetry.underruns = m.underruns;
       telemetry.resyncs = m.resyncs;
       telemetry.playoutMonoMs = m.playoutMonoMs;
+      if (typeof m.framesProcessed === 'number' && Number.isFinite(m.framesProcessed)) {
+        telemetry.framesProcessed = m.framesProcessed;
+      }
 
       if (m.state === 'playing' && status !== 'playing') {
         emitState('playing');
@@ -1324,13 +1247,13 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onBee
   function startPeriodicTimers(gen) {
     clearTimers();
     anchorTimer = window.setInterval(() => {
-      if (active && gen === sessionGen) {
+      if (active && gen === sessionGen && !document.hidden) {
         pushClockAnchor({ snap: false, sampleNew: true });
       }
     }, CLOCK_ANCHOR_PUSH_MS);
 
     resyncTimer = window.setInterval(() => {
-      if (active && gen === sessionGen) {
+      if (active && gen === sessionGen && !document.hidden) {
         periodicDriftResync(gen);
       }
     }, RESYNC_INTERVAL_MS);
@@ -1404,6 +1327,7 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onBee
       lastSeq: 0,
       segmentsDecoded: 0,
       decodeErrors: 0,
+      framesProcessed: 0,
     };
 
     emitState('joining', `joining ${slug}...`);
@@ -1422,21 +1346,10 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onBee
         worker = nextWorker;
 
         const workerReadyPromise = new Promise((resolve, reject) => {
-          const onMsg = (ev) => {
-            const m = ev.data;
-            if (!m || typeof m !== 'object') return;
-            if (m.type === 'ready' && (Number(m.gen) || 0) === gen) {
-              resolve();
-            } else if (m.type === 'error' && m.fatal) {
-              reject(new Error(m.message || 'Opus WASM worker failed to initialize'));
-            } else if (m.type === 'decoded' && (Number(m.gen) || 0) === gen) {
-              telemetry.segmentsDecoded += 1;
-              if (m.decodeErrors) telemetry.decodeErrors += m.decodeErrors;
-            } else if (m.type === 'decode-error') {
-              telemetry.decodeErrors += 1;
-            }
-          };
-          nextWorker.onmessage = onMsg;
+          bindWorkerMessages(nextWorker, gen, {
+            onReady: () => resolve(),
+            onFatal: (err) => reject(err),
+          });
           nextWorker.onerror = (ev) => {
             reject(new Error((ev && ev.message) || 'Party Opus worker error'));
           };
@@ -1499,8 +1412,8 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onBee
 
         emitState('buffering');
 
-        // 4. Kick off resilient segment fetch loop
-        runSegmentFetchLoop(gen, initAbort.signal);
+        // 4. Kick off unthrottled Worker-owned segment fetch & Opus decode loop
+        startWorkerFetchLoop(gen);
         return true;
       } catch (err) {
         if (!active || gen !== sessionGen || (err && err.name === 'AbortError')) {
@@ -1558,20 +1471,11 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onBee
       }
 
       if (worker) {
-        worker.onmessage = (ev) => {
-          const m = ev.data;
-          if (!m || typeof m !== 'object') return;
-          if (m.type === 'decoded' && (Number(m.gen) || 0) === gen) {
-            telemetry.segmentsDecoded += 1;
-            if (m.decodeErrors) telemetry.decodeErrors += m.decodeErrors;
-          } else if (m.type === 'decode-error') {
-            telemetry.decodeErrors += 1;
-          }
-        };
+        bindWorkerMessages(worker, gen);
       }
 
       startPeriodicTimers(gen);
-      runSegmentFetchLoop(gen, switchAbort.signal);
+      startWorkerFetchLoop(gen);
       return true;
     } catch (err) {
       if (!active || gen !== sessionGen || (err && err.name === 'AbortError')) {
@@ -1643,16 +1547,24 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onBee
 
   document.addEventListener('visibilitychange', () => {
     if (!active) return;
-    if (!document.hidden) {
-      acquireWakeLock();
-      const gen = sessionGen;
-      if (audioCtx && (audioCtx.state === 'interrupted' || audioCtx.state === 'suspended')) {
-        // Attempt silent automatic resume, plus arm one-shot document gesture listener if OS blocks it
-        armGestureResume(gen);
+    if (document.hidden) {
+      // Never suspend AudioContext or pause Worker fetch loop while Party Mode is active;
+      // defensively ensure AudioContext + MediaSession keepalive stay running in background.
+      if (audioCtx && audioCtx.state !== 'running' && audioCtx.state !== 'closed') {
         audio.resumePartyAudioSync();
       }
-      triggerFastClockReburst(gen, 'visibility', { recalibrateAnchor: true });
+      return;
     }
+    acquireWakeLock();
+    const gen = sessionGen;
+    if (audioCtx && (audioCtx.state === 'interrupted' || audioCtx.state === 'suspended')) {
+      // Attempt silent automatic resume, plus arm one-shot document gesture listener if OS blocks it
+      armGestureResume(gen);
+      audio.resumePartyAudioSync();
+    } else if (typeof audio.isKeepalivePlaying === 'function' && !audio.isKeepalivePlaying()) {
+      audio.resumePartyAudioSync();
+    }
+    triggerFastClockReburst(gen, 'visibility', { recalibrateAnchor: true });
   });
 
   window.addEventListener('online', () => {

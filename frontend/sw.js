@@ -1,12 +1,26 @@
-/* sw.js — Minimal same-origin Service Worker for Chrome Desktop & Android PWA installability.
+/* sw.js — Same-origin Service Worker for full Chrome Desktop & Android WebAPK installability.
  * Strictly NEVER intercepts or caches /listen/*, /api/*, /party/*, /covers/*, playlists, or SSE streams. */
 
-self.addEventListener('install', () => {
-  self.skipWaiting();
+const SHELL_CACHE = 'muega-shell-v2';
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches
+      .open(SHELL_CACHE)
+      .then((cache) => cache.add(new Request('/', { cache: 'reload' })))
+      .catch(() => {})
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== SHELL_CACHE).map((k) => caches.delete(k))))
+      .catch(() => {})
+      .then(() => self.clients.claim()),
+  );
 });
 
 self.addEventListener('fetch', (event) => {
@@ -32,9 +46,22 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Pure network pass-through for document navigation so Chromium recognizes a non-no-op
-  // fetch handler for real PWA/WebAPK installation without caching live streams or breaking CSP.
+  // Network-first document navigation with cached app-shell fallback so Android Chrome WebAPK
+  // start_url & offline checks pass 100% while online users always receive fresh HTML.
   if (req.mode === 'navigate' || p === '/' || p === '/index.html') {
-    event.respondWith(fetch(req));
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok && res.type === 'basic') {
+            const copy = res.clone();
+            caches
+              .open(SHELL_CACHE)
+              .then((cache) => cache.put('/', copy))
+              .catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match('/')),
+    );
   }
 });
