@@ -6,11 +6,13 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -216,8 +218,10 @@ func run(logger *slog.Logger) error {
 
 	notifier := ntfy.New(cfg.NtfyURL, cfg.NtfyMinInterval)
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	ctx, cancelAll := context.WithCancel(sigCtx)
+	defer cancelAll()
 
 	if ext != nil {
 		ext.Start(ctx)
@@ -226,6 +230,7 @@ func run(logger *slog.Logger) error {
 	partyHub.Start(ctx)
 	defer partyHub.Stop()
 
+	var bgWG sync.WaitGroup
 	if cfg.MockMode {
 		logger.Info("starting in MOCK_MODE", "site_name", cfg.SiteName, "stations", len(cfg.Stations))
 		if err := mock.Seed(ctx, st, poller, cfg.Stations); err != nil {
@@ -241,19 +246,30 @@ func run(logger *slog.Logger) error {
 				StabilityAge: cfg.StabilityAge,
 				Logger:       logger,
 			})
-			go sc.RunPeriodic(ctx, cfg.ScanInterval)
+			bgWG.Add(1)
+			go func() {
+				defer bgWG.Done()
+				sc.RunPeriodic(ctx, cfg.ScanInterval)
+			}()
 		}
-		go poller.Run(ctx, cfg.IcecastPollInterval)
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			poller.Run(ctx, cfg.IcecastPollInterval)
+		}()
 	}
 
-	// Periodic SQLite pruning.
+	// Periodic SQLite pruning + hourly orphan cover cache GC.
 	slugs := make([]string, 0, len(cfg.Stations))
 	for _, station := range cfg.Stations {
 		slugs = append(slugs, station.Slug)
 	}
+	bgWG.Add(1)
 	go func() {
+		defer bgWG.Done()
 		ticker := time.NewTicker(10 * time.Minute)
 		defer ticker.Stop()
+		ticks := 0
 		for {
 			select {
 			case <-ctx.Done():
@@ -261,6 +277,16 @@ func run(logger *slog.Logger) error {
 			case <-ticker.C:
 				if err := st.Prune(ctx, slugs); err != nil {
 					logger.Warn("periodic sqlite prune failed", "err", err)
+				}
+				ticks++
+				if ext != nil && ticks%6 == 0 {
+					if active, err := st.ActiveCoverHashes(ctx); err == nil {
+						if removed, gcErr := ext.PruneOrphanCovers(active, 10*time.Minute, time.Now()); gcErr != nil {
+							logger.Warn("periodic cover cache gc failed", "err", gcErr)
+						} else if removed > 0 {
+							logger.Info("periodic cover cache gc completed", "removed", removed, "active", len(active))
+						}
+					}
 				}
 			}
 		}
@@ -283,6 +309,7 @@ func run(logger *slog.Logger) error {
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           srvHandler,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 16,
@@ -303,15 +330,31 @@ func run(logger *slog.Logger) error {
 		close(errCh)
 	}()
 
+	var runErr error
 	select {
 	case <-ctx.Done():
 		logger.Info("shutting down radio-api")
+		broker.Close()
+		partyHub.Stop()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return httpServer.Shutdown(shutCtx)
+		if err := httpServer.Shutdown(shutCtx); err != nil {
+			_ = httpServer.Close()
+			runErr = err
+		}
+		<-errCh
 	case err := <-errCh:
-		return err
+		runErr = err
 	}
+
+	cancelAll()
+	broker.Close()
+	partyHub.Stop()
+	if ext != nil {
+		ext.Stop()
+	}
+	bgWG.Wait()
+	return runErr
 }
 
 func envOrDefault(key, fallback string) string {

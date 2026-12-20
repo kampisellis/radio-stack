@@ -1,6 +1,18 @@
 [
   {
     "date": "2026-12-20",
+    "version": "v0.7.3",
+    "title": "Set & Forget Production Hardening — Fresh Cache Invalidation, Clean Shutdown, Firefox & Party Lock-Screen Resilience",
+    "entries": [
+      "Added deterministic content SHA-256 ETag & explicit Cache-Control headers for static frontend assets (bypassing Nix store 1970-01-01 mtime) and bumped Service Worker shell cache to muega-shell-v3 with no-cache navigation revalidation so deploys update immediately everywhere.",
+      "Hardened radio-api SIGTERM graceful shutdown (SSE Broker.Close, BaseContext request cancellation, Party Hub & background WaitGroup teardown) for sub-second clean restarts with zero false failure alerts.",
+      "Fixed Firefox Normal Mode audio playback by restricting parallel captureStream() to Chromium and routing Firefox cleanly through createMediaElementSource -> destination + analysis.",
+      "Hardened Party Mode resilience: AudioContext statechange monitoring now survives station switches, and server restarts (epoch changes) while locked/hidden immediately re-anchor the AudioWorklet clock without silence.",
+      "Fixed Auto-DJ prefetch=2 boundary tracking, added automatic orphan cover cache GC, bounded negative/backoff caching for corrupt/coverless tracks, IP ban guards on /api/events and /api/party/time, clean Butterchurn audio disconnect on teardown, and Ogg/Opus pending buffer reuse."
+    ]
+  },
+  {
+    "date": "2026-12-20",
     "version": "v0.7.2",
     "title": "Party Mode Background Continuity, Mobile Title Card & Contrast, Bold Cicada Icons & Full Android WebAPK",
     "entries": [

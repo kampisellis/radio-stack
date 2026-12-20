@@ -173,7 +173,7 @@ func (s *Store) NextTrack(ctx context.Context, stationSlug string) (*Track, erro
 	if err != nil {
 		return nil, err
 	}
-	prevTrackID, prevArtist, prevAlbum, prevTrack := loadLastPlayedBoundaryTx(ctx, tx, stationSlug)
+	prevTrackID, prevArtist, prevAlbum, prevTrack := loadLastPlayedBoundaryTx(ctx, tx, stationSlug, s.lastSelected[stationSlug])
 
 	// 1. Inspect existing persistent deck for the first track eligible under the 24h + liked rule.
 	deckEntries, err := loadDeckEntriesTx(ctx, tx, stationSlug)
@@ -193,6 +193,7 @@ func (s *Store) NextTrack(ctx context.Context, stationSlug string) (*Track, erro
 				if err := tx.Commit(); err != nil {
 					return nil, err
 				}
+				s.lastSelected[stationSlug] = entry.track.ID
 				t := entry.track
 				return &t, nil
 			}
@@ -241,6 +242,7 @@ func (s *Store) NextTrack(ctx context.Context, stationSlug string) (*Track, erro
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	s.lastSelected[stationSlug] = chosen.ID
 	return &chosen, nil
 }
 
@@ -694,23 +696,18 @@ func replaceDeckTx(ctx context.Context, tx *sql.Tx, stationSlug string, tracks [
 	return nil
 }
 
-func loadLastPlayedBoundaryTx(ctx context.Context, tx *sql.Tx, stationSlug string) (int64, string, string, *Track) {
-	var trackID int64
-	var artist, album string
-	err := tx.QueryRowContext(ctx, `
-		SELECT track_id, artist, album FROM station_state WHERE station_slug = ?`, stationSlug).
-		Scan(&trackID, &artist, &album)
-	if err == nil && (trackID > 0 || artist != "" || album != "") {
-		var tr *Track
-		if trackID > 0 {
-			row := tx.QueryRowContext(ctx, `SELECT `+trackSelectCols+` FROM tracks WHERE id = ?`, trackID)
-			if t, scanErr := scanTrack(row); scanErr == nil {
-				tr = &t
-			}
-		}
-		return trackID, artist, album, tr
-	}
-	// Fallback to most recently played track row (handles Liquidsoap prefetch before on_track).
+func loadLastPlayedBoundaryTx(ctx context.Context, tx *sql.Tx, stationSlug string, lastSelectedID int64) (int64, string, string, *Track) {
+	var stateTrackID int64
+	var stateArtist, stateAlbum string
+	var stateStartedAtMs int64
+	stateErr := tx.QueryRowContext(ctx, `
+		SELECT track_id, artist, album, started_at_ms FROM station_state WHERE station_slug = ?`, stationSlug).
+		Scan(&stateTrackID, &stateArtist, &stateAlbum, &stateStartedAtMs)
+	hasState := stateErr == nil && (stateTrackID > 0 || stateArtist != "" || stateAlbum != "")
+	stateUnix := stateStartedAtMs / 1000
+
+	// Query the most recently selected/played track row (captures Liquidsoap prefetch=2 ahead of on_track).
+	var latestTrack *Track
 	row := tx.QueryRowContext(ctx, `
 		SELECT `+trackSelectCols+`
 		FROM tracks
@@ -718,9 +715,44 @@ func loadLastPlayedBoundaryTx(ctx context.Context, tx *sql.Tx, stationSlug strin
 		ORDER BY last_played_at DESC, id DESC
 		LIMIT 1`, stationSlug)
 	if t, scanErr := scanTrack(row); scanErr == nil {
-		return t.ID, t.Artist, t.Album, &t
+		latestTrack = &t
 	}
-	err = tx.QueryRowContext(ctx, `
+
+	// Break same-second ties using the last in-process NextTrack selection when still current.
+	if lastSelectedID > 0 {
+		selRow := tx.QueryRowContext(ctx, `
+			SELECT `+trackSelectCols+`
+			FROM tracks
+			WHERE station_slug = ? AND id = ? AND last_played_at > 0`, stationSlug, lastSelectedID)
+		if sel, scanErr := scanTrack(selRow); scanErr == nil {
+			if latestTrack == nil || sel.LastPlayedAt >= latestTrack.LastPlayedAt {
+				latestTrack = &sel
+			}
+		}
+	}
+
+	// Prefer the most recently selected/prefetched track whenever it is newer than station_state
+	// (or selected in the same second as a different track from station_state).
+	if latestTrack != nil {
+		if !hasState || latestTrack.LastPlayedAt > stateUnix ||
+			(latestTrack.LastPlayedAt == stateUnix && latestTrack.ID != stateTrackID && lastSelectedID == latestTrack.ID) {
+			return latestTrack.ID, latestTrack.Artist, latestTrack.Album, latestTrack
+		}
+	}
+
+	if hasState {
+		var tr *Track
+		if stateTrackID > 0 {
+			r := tx.QueryRowContext(ctx, `SELECT `+trackSelectCols+` FROM tracks WHERE id = ?`, stateTrackID)
+			if t, scanErr := scanTrack(r); scanErr == nil {
+				tr = &t
+			}
+		}
+		return stateTrackID, stateArtist, stateAlbum, tr
+	}
+
+	var artist, album string
+	err := tx.QueryRowContext(ctx, `
 		SELECT artist, album FROM play_history WHERE station_slug = ? ORDER BY id DESC LIMIT 1`, stationSlug).
 		Scan(&artist, &album)
 	if err == nil {

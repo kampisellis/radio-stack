@@ -12,6 +12,7 @@ import (
 var (
 	ErrTooManyGlobal = errors.New("global SSE connection limit reached")
 	ErrTooManyPerIP  = errors.New("per-IP SSE connection limit reached")
+	ErrBrokerClosed  = errors.New("SSE broker closed")
 )
 
 const defaultClientBuffer = 32
@@ -27,6 +28,7 @@ type Client struct {
 // non-blocking broadcasts that evict slow consumers instead of stalling.
 type Broker struct {
 	mu           sync.Mutex
+	closed       bool
 	clients      map[*Client]struct{}
 	perIPCount   map[string]int
 	maxPerIP     int
@@ -72,6 +74,9 @@ func (b *Broker) Subscribe(ipKey string) (*Client, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
+	if b.closed {
+		return nil, ErrBrokerClosed
+	}
 	if len(b.clients) >= b.maxGlobal {
 		return nil, ErrTooManyGlobal
 	}
@@ -86,6 +91,19 @@ func (b *Broker) Subscribe(ipKey string) (*Client, error) {
 	b.clients[c] = struct{}{}
 	b.perIPCount[ipKey]++
 	return c, nil
+}
+
+// Close marks the broker closed and disconnects all active SSE subscribers idempotently.
+func (b *Broker) Close() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return
+	}
+	b.closed = true
+	for c := range b.clients {
+		b.removeLocked(c)
+	}
 }
 
 // Unsubscribe removes a client and closes its channel idempotently.
@@ -131,6 +149,9 @@ func (b *Broker) Broadcast(event string, payload any) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
+	if b.closed {
+		return
+	}
 	for c := range b.clients {
 		select {
 		case c.ch <- frame:
@@ -151,6 +172,10 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request, ipKey string)
 
 	client, err := b.Subscribe(ipKey)
 	if err != nil {
+		if errors.Is(err, ErrBrokerClosed) {
+			http.Error(w, "server shutting down", http.StatusServiceUnavailable)
+			return
+		}
 		if errors.Is(err, ErrTooManyPerIP) {
 			http.Error(w, "too many concurrent event streams", http.StatusTooManyRequests)
 			return

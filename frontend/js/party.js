@@ -1063,7 +1063,17 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onBee
         if (m.resetWorklet) {
           resetWorkletBuffers(gen, { resetClock: Boolean(m.epochChanged) });
         }
-        if (m.epochChanged && !document.hidden) {
+        if (m.epochChanged) {
+          // Immediately re-seed the worklet clock anchor from /join timestamps so playback
+          // resumes cleanly even while document.hidden === true (mobile lock screen),
+          // then refine offset precision with a fast NTP clock re-burst.
+          if (Number.isFinite(Number(m.monoMs)) && Number.isFinite(Number(m.wallMs))) {
+            const now = performance.now();
+            serverMonoOffsetMs = Number(m.monoMs) - now;
+            serverWallOffsetMs = Number(m.wallMs) - now;
+            clockSynced = true;
+            pushClockAnchor({ snap: true, sampleNew: true });
+          }
           triggerFastClockReburst(gen, 'epoch-change', { recalibrateAnchor: false, force: true });
         }
         return;
@@ -1187,7 +1197,8 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onBee
       armGestureResume(gen);
     }
     stateChangeHandler = () => {
-      if (!active || gen !== sessionGen || !ctx) return;
+      if (!active || !ctx || ctx !== audioCtx) return;
+      const curGen = sessionGen;
       const prev = lastAudioCtxState;
       const next = ctx.state || 'none';
       lastAudioCtxState = next;
@@ -1195,14 +1206,14 @@ export function createPartyController({ audio, onStateChange, onTelemetry, onBee
       if (next === 'running') {
         disarmGestureResume();
         if (prev === 'interrupted' || prev === 'suspended') {
-          triggerFastClockReburst(gen, 'audio-resume', { recalibrateAnchor: true });
+          triggerFastClockReburst(curGen, 'audio-resume', { recalibrateAnchor: true });
         } else {
           pushClockAnchor({ snap: true, sampleNew: true });
         }
       } else if (next === 'interrupted' || next === 'suspended') {
         // Always attempt silent automatic resume (even while hidden/locked), and arm one-shot
         // document gesture recovery in case OS (e.g. iOS Safari deep sleep) requires a tap.
-        armGestureResume(gen);
+        armGestureResume(curGen);
         audio.resumePartyAudioSync();
       }
     };

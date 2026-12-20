@@ -661,3 +661,67 @@ func TestHubCapsExpiryStationSwitchAndIdleAutoTeardown(t *testing.T) {
 		t.Fatalf("expected 0 listener adjustments after teardown, got %+v", hub.ListenerAdjustments())
 	}
 }
+
+func buildPendingResetOggPage(headerType byte, granule uint64, serial, seq uint32, packets ...[]byte) []byte {
+	var segTable []byte
+	var payload []byte
+	for _, p := range packets {
+		rem := len(p)
+		for rem >= 255 {
+			segTable = append(segTable, 255)
+			rem -= 255
+		}
+		segTable = append(segTable, byte(rem))
+		payload = append(payload, p...)
+	}
+	var hdr [27]byte
+	copy(hdr[0:4], []byte("OggS"))
+	hdr[4] = 0
+	hdr[5] = headerType
+	binary.LittleEndian.PutUint64(hdr[6:14], granule)
+	binary.LittleEndian.PutUint32(hdr[14:18], serial)
+	binary.LittleEndian.PutUint32(hdr[18:22], seq)
+	hdr[26] = byte(len(segTable))
+	out := make([]byte, 0, 27+len(segTable)+len(payload))
+	out = append(out, hdr[:]...)
+	out = append(out, segTable...)
+	out = append(out, payload...)
+	return out
+}
+
+func TestOggOpusReaderPendingBufferReset(t *testing.T) {
+	var stream bytes.Buffer
+	opusHead := append([]byte("OpusHead"), make([]byte, 11)...)
+	opusHead[9] = 2 // stereo
+	opusTags := []byte("OpusTags\x00\x00\x00\x00\x00\x00\x00\x00")
+	stream.Write(buildPendingResetOggPage(0x02, 0, 1, 0, opusHead))
+	stream.Write(buildPendingResetOggPage(0x00, 0, 1, 1, opusTags))
+
+	const pages = 50
+	const pktsPerPage = 4
+	frame := []byte{(31 << 3) | 0x04, 0xAA, 0xBB} // CELT FB 20ms (960 samples)
+	for p := uint32(0); p < pages; p++ {
+		stream.Write(buildPendingResetOggPage(0x00, uint64(p+1)*960*pktsPerPage, 1, p+2, frame, frame, frame, frame))
+	}
+
+	reader := NewOggOpusReader(&stream)
+	initialCap := 0
+	for i := 0; i < pages*pktsPerPage; i++ {
+		pkt, err := reader.NextPacket()
+		if err != nil {
+			t.Fatalf("NextPacket %d failed: %v", i, err)
+		}
+		if pkt.Samples != 960 {
+			t.Fatalf("unexpected packet samples %d", pkt.Samples)
+		}
+		if i == 0 {
+			initialCap = cap(reader.pending)
+		}
+		if cap(reader.pending) != initialCap {
+			t.Fatalf("pending backing array shrunk or reallocated at pkt %d: cap=%d want=%d", i, cap(reader.pending), initialCap)
+		}
+	}
+	if len(reader.pending) != 0 || reader.pendingIdx != 0 {
+		t.Fatalf("expected empty reset pending queue, got len=%d idx=%d", len(reader.pending), reader.pendingIdx)
+	}
+}

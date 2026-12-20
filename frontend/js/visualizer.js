@@ -453,6 +453,7 @@ export function createVisualizer({
   let bcInitToken = 0;
   let bcViz = null;
   let bcBoundAudioCtx = null;
+  let bcConnectedTapNode = null;
   let bcReady = false;
   let bcContextLost = false;
   let bcPermanentFallback = false;
@@ -876,6 +877,14 @@ export function createVisualizer({
 
     if (bcViz) {
       detachContextListeners(bcViz);
+      if (bcConnectedTapNode && typeof bcViz.disconnectAudio === 'function') {
+        try {
+          bcViz.disconnectAudio(bcConnectedTapNode);
+        } catch (_) {
+          // Ignore disconnect errors if audio node was already detached
+        }
+      }
+      bcConnectedTapNode = null;
       try {
         if (typeof bcViz.loseGLContext === 'function') {
           bcViz.loseGLContext();
@@ -887,6 +896,7 @@ export function createVisualizer({
     }
 
     bcBoundAudioCtx = null;
+    bcConnectedTapNode = null;
     bcReady = false;
     bcContextLost = false;
     presetLoading = false;
@@ -1131,6 +1141,9 @@ export function createVisualizer({
         const tapNode = analysisNode || sourceNode || analyser;
         if (tapNode) {
           viz.connectAudio(tapNode);
+          bcConnectedTapNode = tapNode;
+        } else {
+          bcConnectedTapNode = null;
         }
 
         if (viz.internalCanvas && typeof viz.internalCanvas.addEventListener === 'function') {

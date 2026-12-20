@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,6 +61,15 @@ type Server struct {
 	listenerMu        sync.Mutex
 	lastListenersSnap icecast.Snapshot
 	hasListenersSnap  bool
+
+	staticETagMu sync.RWMutex
+	staticETags  map[string]staticETagEntry
+}
+
+type staticETagEntry struct {
+	size    int64
+	modTime int64
+	etag    string
 }
 
 // Dependencies holds the collaborators injected into Server.
@@ -157,6 +168,7 @@ func New(deps Dependencies) (*Server, error) {
 		frontendRoot:     frontendRoot,
 		logger:           logger,
 		mux:              http.NewServeMux(),
+		staticETags:      make(map[string]staticETagEntry),
 	}
 
 	if s.poller != nil {
@@ -367,6 +379,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		ipKey = "unknown"
 	}
+	if banned, err := s.store.IsIPBanned(r.Context(), ipKey); err == nil && banned {
+		writeError(w, http.StatusForbidden, "banned")
+		return
+	}
 	s.broker.ServeHTTP(w, r, ipKey)
 }
 
@@ -560,6 +576,14 @@ func (s *Server) handlePartyTime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clientIP := security.ClientIP(r)
+	ipKey, ok := security.NormalizeIPKey(clientIP)
+	if !ok {
+		ipKey = "unknown"
+	}
+	if banned, err := s.store.IsIPBanned(r.Context(), ipKey); err == nil && banned {
+		writeError(w, http.StatusForbidden, "banned")
+		return
+	}
 	if s.partyTimeLimiter != nil && !s.partyTimeLimiter.Allow(clientIP) {
 		writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 		return
@@ -845,40 +869,12 @@ func (s *Server) handleInternalNext(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Non-blocking pre-warm of cover art, ffprobe duration, R128 gain & Auto-DJ cue/energy analysis before on_track fires.
-	if s.extractor != nil && (track.DurationSec <= 0 || track.CoverHash == "" || track.TrackGainDB == nil || track.CueInSec == nil) {
+	if s.extractor != nil && (track.DurationSec <= 0 || track.CoverHash == "" || track.TrackGainDB == nil || track.CueInSec == nil || track.CueOutSec == nil || track.AnalysisVersion < store.CurrentAnalysisVersion) {
 		trCopy := *track
 		s.extractor.Enqueue(extractor.Job{
 			Track: trCopy,
 			OnSuccess: func(res extractor.Result) {
-				fallback := metadata.FromPath(trCopy.RelPath)
-				merged := metadata.Merge(metadata.TrackMeta{
-					Artist: res.Artist,
-					Title:  res.Title,
-					Album:  res.Album,
-				}, fallback)
-				var analysis *store.TrackAnalysis
-				if res.CueInSec != nil || res.CueOutSec != nil || res.Energy != nil || res.BPM != nil || res.CamelotKey != "" {
-					analysis = &store.TrackAnalysis{
-						CueInSec:   res.CueInSec,
-						CueOutSec:  res.CueOutSec,
-						IntroSec:   res.IntroSec,
-						OutroSec:   res.OutroSec,
-						Energy:     res.Energy,
-						BPM:        res.BPM,
-						CamelotKey: res.CamelotKey,
-					}
-				}
-				_ = s.store.UpdateTrackEnrichmentWithAnalysis(
-					context.Background(),
-					res.TrackID,
-					merged.Artist,
-					merged.Title,
-					merged.Album,
-					res.DurationSec,
-					res.CoverHash,
-					res.TrackGainDB,
-					analysis,
-				)
+				_ = s.applyTrackEnrichment(trCopy, res)
 			},
 		})
 	}
@@ -1055,28 +1051,13 @@ func (s *Server) handleInternalTrack(w http.ResponseWriter, r *http.Request) {
 	})
 
 	// If cover or duration wasn't ready yet, extract asynchronously and broadcast enrichment.
-	if s.extractor != nil && dbTrack != nil && (duration <= 0 || cover == "") {
+	if s.extractor != nil && dbTrack != nil && (duration <= 0 || cover == "" || dbTrack.AnalysisVersion < store.CurrentAnalysisVersion) {
 		trCopy := *dbTrack
 		stationSlug := st.Slug
 		s.extractor.Enqueue(extractor.Job{
 			Track: trCopy,
 			OnSuccess: func(res extractor.Result) {
-				fb := metadata.FromPath(trCopy.RelPath)
-				m := metadata.Merge(metadata.TrackMeta{
-					Artist: res.Artist,
-					Title:  res.Title,
-					Album:  res.Album,
-				}, fb)
-				if err := s.store.UpdateTrackEnrichment(
-					context.Background(),
-					res.TrackID,
-					m.Artist,
-					m.Title,
-					m.Album,
-					res.DurationSec,
-					res.CoverHash,
-					res.TrackGainDB,
-				); err == nil {
+				if err := s.applyTrackEnrichment(trCopy, res); err == nil {
 					if updated, err := s.store.GetNowPlaying(context.Background(), stationSlug); err == nil && updated != nil && updated.TrackID == trCopy.ID {
 						s.broker.Broadcast("track", map[string]any{
 							"station":     stationSlug,
@@ -1089,6 +1070,39 @@ func (s *Server) handleInternalTrack(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, np)
+}
+
+func (s *Server) applyTrackEnrichment(tr store.Track, res extractor.Result) error {
+	fallback := metadata.FromPath(tr.RelPath)
+	merged := metadata.Merge(metadata.TrackMeta{
+		Artist: res.Artist,
+		Title:  res.Title,
+		Album:  res.Album,
+	}, fallback)
+	var analysis *store.TrackAnalysis
+	if res.CueInSec != nil || res.CueOutSec != nil || res.Energy != nil || res.BPM != nil || res.CamelotKey != "" || res.AnalysisVersion > 0 {
+		analysis = &store.TrackAnalysis{
+			CueInSec:        res.CueInSec,
+			CueOutSec:       res.CueOutSec,
+			IntroSec:        res.IntroSec,
+			OutroSec:        res.OutroSec,
+			Energy:          res.Energy,
+			BPM:             res.BPM,
+			CamelotKey:      res.CamelotKey,
+			AnalysisVersion: res.AnalysisVersion,
+		}
+	}
+	return s.store.UpdateTrackEnrichmentWithAnalysis(
+		context.Background(),
+		res.TrackID,
+		merged.Artist,
+		merged.Title,
+		merged.Album,
+		res.DurationSec,
+		res.CoverHash,
+		res.TrackGainDB,
+		analysis,
+	)
 }
 
 func (s *Server) handleAdminDeleteChat(w http.ResponseWriter, r *http.Request) {
@@ -1317,19 +1331,72 @@ func (s *Server) handleStaticFrontend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	etag, err := s.staticFileETag(resolvedTarget, fi, f)
+	if err != nil {
+		http.Error(w, "failed to read static asset", http.StatusInternalServerError)
+		return
+	}
+
+	relSlash := filepath.ToSlash(relResolved)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	switch rel {
-	case "sw.js":
+	w.Header().Set("ETag", etag)
+	switch {
+	case relSlash == "sw.js":
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Service-Worker-Allowed", "/")
-	case "manifest.json":
+	case relSlash == "manifest.json":
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+	case strings.HasPrefix(relSlash, "icons/") ||
+		strings.HasPrefix(relSlash, "assets/") ||
+		strings.HasPrefix(relSlash, "vendor/") ||
+		relSlash == "favicon.ico":
+		w.Header().Set("Cache-Control", "public, max-age=604800")
+	default:
+		w.Header().Set("Cache-Control", "no-cache")
 	}
 	if s.cfg.MockMode {
 		w.Header().Set("Content-Security-Policy", mockModeCSP)
 	}
-	http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
+
+	// Nix store files have canonical mtime=1 (1970-01-01T00:00:01Z), which breaks
+	// If-Modified-Since revalidation across deploys. Omit Last-Modified in that case
+	// and rely strictly on our deterministic content SHA-256 ETag.
+	modTime := fi.ModTime()
+	if modTime.Unix() <= 1 {
+		modTime = time.Time{}
+	}
+	http.ServeContent(w, r, fi.Name(), modTime, f)
+}
+
+func (s *Server) staticFileETag(resolvedPath string, fi os.FileInfo, f *os.File) (string, error) {
+	size := fi.Size()
+	modNano := fi.ModTime().UnixNano()
+
+	s.staticETagMu.RLock()
+	if entry, ok := s.staticETags[resolvedPath]; ok && entry.size == size && entry.modTime == modNano {
+		s.staticETagMu.RUnlock()
+		return entry.etag, nil
+	}
+	s.staticETagMu.RUnlock()
+
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	etag := fmt.Sprintf("\"%s\"", hex.EncodeToString(h.Sum(nil))[:24])
+
+	s.staticETagMu.Lock()
+	s.staticETags[resolvedPath] = staticETagEntry{
+		size:    size,
+		modTime: modNano,
+		etag:    etag,
+	}
+	s.staticETagMu.Unlock()
+	return etag, nil
 }
 
 func (s *Server) validatePublicPost(w http.ResponseWriter, r *http.Request, limiter *security.RateLimiter) (string, bool) {

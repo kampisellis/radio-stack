@@ -331,6 +331,8 @@ async function runFetchLoop(gen, token, params, signal) {
           segMs,
           targetDelayMs,
           partyListeners: Number(joinData && joinData.party_listeners) || 0,
+          monoMs: Number(joinData && joinData.mono_ms),
+          wallMs: Number(joinData && joinData.wall_ms),
           epochChanged,
           resetWorklet,
         });

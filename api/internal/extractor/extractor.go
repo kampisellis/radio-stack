@@ -23,13 +23,23 @@ import (
 )
 
 const (
-	DefaultWorkers    = 2
-	DefaultQueueSize  = 256
-	DefaultCmdTimeout = 10 * time.Second
-	DefaultR128Timeout = 30 * time.Second
-	TargetLUFS        = -18.0
-	MaxAbsTrackGainDB = 20.0
+	DefaultWorkers          = 2
+	DefaultQueueSize        = 256
+	DefaultCmdTimeout       = 10 * time.Second
+	DefaultR128Timeout      = 30 * time.Second
+	TargetLUFS              = -18.0
+	MaxAbsTrackGainDB       = 20.0
+	maxNegativeCacheEntries = 4096
+	missingCoverTTL         = 6 * time.Hour
 )
+
+var analysisBackoffSchedule = []time.Duration{
+	5 * time.Minute,
+	15 * time.Minute,
+	1 * time.Hour,
+	6 * time.Hour,
+	24 * time.Hour,
+}
 
 var (
 	eburIntegratedRe = regexp.MustCompile(`(?m)^\s*I:\s*(-?\d+(?:\.\d+)?)\s*LUFS\s*$`)
@@ -100,19 +110,32 @@ type Job struct {
 
 // Extractor runs hardened, bounded ffmpeg/ffprobe media extraction.
 type Extractor struct {
-	radioRoot   string
-	coversDir   string
-	ffmpegBin   string
-	ffprobeBin  string
-	cmdTimeout  time.Duration
-	workers     int
-	jobs        chan Job
-	mu          sync.Mutex
-	inFlight    map[string]struct{}
-	coverFlight map[string]*coverFlightEntry
-	wg          sync.WaitGroup
-	cancel      context.CancelFunc
-	started     bool
+	radioRoot       string
+	coversDir       string
+	ffmpegBin       string
+	ffprobeBin      string
+	cmdTimeout      time.Duration
+	workers         int
+	nowFn           func() time.Time
+	jobs            chan Job
+	mu              sync.Mutex
+	inFlight        map[string]struct{}
+	coverFlight     map[string]*coverFlightEntry
+	analysisBackoff map[string]backoffEntry
+	missingCover    map[string]missingCoverEntry
+	wg              sync.WaitGroup
+	cancel          context.CancelFunc
+	started         bool
+}
+
+type backoffEntry struct {
+	failures  int
+	nextRetry time.Time
+}
+
+type missingCoverEntry struct {
+	expiresAt  time.Time
+	dirModTime int64
 }
 
 type coverFlightEntry struct {
@@ -130,6 +153,7 @@ type Options struct {
 	Workers     int
 	QueueSize   int
 	CmdTimeout  time.Duration
+	NowFn       func() time.Time
 }
 
 // New creates an Extractor after validating binary paths and ensuring the covers cache directory exists.
@@ -193,16 +217,24 @@ func New(opts Options) (*Extractor, error) {
 		timeout = DefaultCmdTimeout
 	}
 
+	nowFn := opts.NowFn
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+
 	return &Extractor{
-		radioRoot:   resolvedRoot,
-		coversDir:   coversDir,
-		ffmpegBin:   ffmpegBin,
-		ffprobeBin:  ffprobeBin,
-		cmdTimeout:  timeout,
-		workers:     workers,
-		jobs:        make(chan Job, qSize),
-		inFlight:    make(map[string]struct{}),
-		coverFlight: make(map[string]*coverFlightEntry),
+		radioRoot:       resolvedRoot,
+		coversDir:       coversDir,
+		ffmpegBin:       ffmpegBin,
+		ffprobeBin:      ffprobeBin,
+		cmdTimeout:      timeout,
+		workers:         workers,
+		nowFn:           nowFn,
+		jobs:            make(chan Job, qSize),
+		inFlight:        make(map[string]struct{}),
+		coverFlight:     make(map[string]*coverFlightEntry),
+		analysisBackoff: make(map[string]backoffEntry),
+		missingCover:    make(map[string]missingCoverEntry),
 	}, nil
 }
 
@@ -235,13 +267,142 @@ func (e *Extractor) Stop() {
 	e.wg.Wait()
 }
 
-// Enqueue submits a track enrichment job without blocking if the queue is full
-// or if the track is already in-flight.
-func (e *Extractor) Enqueue(job Job) bool {
-	key := fmt.Sprintf("%d:%d:%d", job.Track.ID, job.Track.FileSize, job.Track.ModTime)
+func trackCacheKey(tr store.Track) string {
+	return fmt.Sprintf("%d:%d:%d", tr.ID, tr.FileSize, tr.ModTime)
+}
 
+func dirModTimeNano(absPath string) int64 {
+	if absPath == "" {
+		return 0
+	}
+	if st, err := os.Stat(filepath.Dir(absPath)); err == nil {
+		return st.ModTime().UnixNano()
+	}
+	return 0
+}
+
+func (e *Extractor) now() time.Time {
+	if e.nowFn != nil {
+		return e.nowFn()
+	}
+	return time.Now()
+}
+
+func (e *Extractor) isAnalysisBackedOffLocked(key string, now time.Time) bool {
+	b, ok := e.analysisBackoff[key]
+	if !ok {
+		return false
+	}
+	if !now.Before(b.nextRetry) {
+		return false
+	}
+	return true
+}
+
+func (e *Extractor) recordAnalysisFailure(key string) {
+	now := e.now()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	b := e.analysisBackoff[key]
+	b.failures++
+	idx := b.failures - 1
+	if idx >= len(analysisBackoffSchedule) {
+		idx = len(analysisBackoffSchedule) - 1
+	}
+	b.nextRetry = now.Add(analysisBackoffSchedule[idx])
+	e.analysisBackoff[key] = b
+	if len(e.analysisBackoff) > maxNegativeCacheEntries {
+		for k, v := range e.analysisBackoff {
+			if !now.Before(v.nextRetry) || len(e.analysisBackoff) > maxNegativeCacheEntries {
+				if k != key {
+					delete(e.analysisBackoff, k)
+				}
+			}
+			if len(e.analysisBackoff) <= maxNegativeCacheEntries/2 {
+				break
+			}
+		}
+	}
+}
+
+func (e *Extractor) clearAnalysisFailure(key string) {
+	e.mu.Lock()
+	delete(e.analysisBackoff, key)
+	e.mu.Unlock()
+}
+
+func (e *Extractor) isCoverNegativelyCachedLocked(key string, curDirModTime int64, now time.Time) bool {
+	m, ok := e.missingCover[key]
+	if !ok {
+		return false
+	}
+	if !now.Before(m.expiresAt) {
+		delete(e.missingCover, key)
+		return false
+	}
+	if curDirModTime != 0 && m.dirModTime != 0 && curDirModTime != m.dirModTime {
+		delete(e.missingCover, key)
+		return false
+	}
+	return true
+}
+
+func (e *Extractor) recordMissingCover(key string, dirModTime int64) {
+	now := e.now()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.missingCover[key] = missingCoverEntry{
+		expiresAt:  now.Add(missingCoverTTL),
+		dirModTime: dirModTime,
+	}
+	if len(e.missingCover) > maxNegativeCacheEntries {
+		for k, v := range e.missingCover {
+			if !now.Before(v.expiresAt) || len(e.missingCover) > maxNegativeCacheEntries {
+				if k != key {
+					delete(e.missingCover, k)
+				}
+			}
+			if len(e.missingCover) <= maxNegativeCacheEntries/2 {
+				break
+			}
+		}
+	}
+}
+
+func (e *Extractor) clearMissingCover(key string) {
+	e.mu.Lock()
+	delete(e.missingCover, key)
+	e.mu.Unlock()
+}
+
+// Enqueue submits a track enrichment job without blocking if the queue is full,
+// if the track is already in-flight, or if all missing work is currently backed off / negatively cached.
+func (e *Extractor) Enqueue(job Job) bool {
+	key := trackCacheKey(job.Track)
+	needsAnalysis := job.Track.DurationSec <= 0 ||
+		job.Track.TrackGainDB == nil ||
+		job.Track.CueInSec == nil ||
+		job.Track.CueOutSec == nil ||
+		job.Track.AnalysisVersion < store.CurrentAnalysisVersion
+	needsCover := e.coversDir != "" && (job.Track.CoverHash == "" || !e.coverExists(job.Track.CoverHash))
+	var curDirModTime int64
+	if needsCover {
+		curDirModTime = dirModTimeNano(job.Track.AbsPath)
+	}
+
+	now := e.now()
 	e.mu.Lock()
 	if _, dup := e.inFlight[key]; dup {
+		e.mu.Unlock()
+		return false
+	}
+	if needsAnalysis && e.isAnalysisBackedOffLocked(key, now) {
+		needsAnalysis = false
+	}
+	if needsCover && e.isCoverNegativelyCachedLocked(key, curDirModTime, now) {
+		needsCover = false
+	}
+	if !needsAnalysis && !needsCover {
 		e.mu.Unlock()
 		return false
 	}
@@ -266,7 +427,7 @@ func (e *Extractor) workerLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case job := <-e.jobs:
-			key := fmt.Sprintf("%d:%d:%d", job.Track.ID, job.Track.FileSize, job.Track.ModTime)
+			key := trackCacheKey(job.Track)
 			res, err := e.ProcessTrack(ctx, job.Track)
 			e.mu.Lock()
 			delete(e.inFlight, key)
@@ -329,9 +490,14 @@ func (e *Extractor) ProcessTrack(ctx context.Context, track store.Track) (Result
 	}
 
 	res := Result{TrackID: track.ID}
+	key := trackCacheKey(track)
+	now := e.now()
+	e.mu.Lock()
+	analysisBlocked := e.isAnalysisBackedOffLocked(key, now)
+	e.mu.Unlock()
 
 	needProbe := track.DurationSec <= 0 || track.Artist == "" || track.Artist == "Unknown Artist" || (track.BPM == nil && track.CamelotKey == "" && track.CueInSec == nil)
-	if needProbe {
+	if needProbe && !analysisBlocked {
 		if probed, err := e.Probe(ctx, cleanPath); err == nil {
 			res.DurationSec = probed.DurationSec
 			res.Artist = probed.Artist
@@ -339,6 +505,8 @@ func (e *Extractor) ProcessTrack(ctx context.Context, track store.Track) (Result
 			res.Album = probed.Album
 			res.BPM = probed.BPM
 			res.CamelotKey = probed.CamelotKey
+		} else if e.ffmpegBin == "" && ctx.Err() == nil {
+			e.recordAnalysisFailure(key)
 		}
 	}
 	if res.DurationSec <= 0 {
@@ -356,7 +524,7 @@ func (e *Extractor) ProcessTrack(ctx context.Context, track store.Track) (Result
 		res.OutroSec = track.OutroSec
 		res.Energy = track.Energy
 		res.AnalysisVersion = track.AnalysisVersion
-	} else if e.ffmpegBin != "" {
+	} else if e.ffmpegBin != "" && !analysisBlocked {
 		if analysis, err := e.AnalyzeAudio(ctx, cleanPath, res.DurationSec); err == nil {
 			g := analysis.TrackGainDB
 			ci := analysis.CueInSec
@@ -372,18 +540,35 @@ func (e *Extractor) ProcessTrack(ctx context.Context, track store.Track) (Result
 			res.Energy = &en
 			if analysis.FramesParsed >= 4 {
 				res.AnalysisVersion = store.CurrentAnalysisVersion
+				e.clearAnalysisFailure(key)
+			} else if ctx.Err() == nil {
+				e.recordAnalysisFailure(key)
 			}
-		} else if track.TrackGainDB != nil {
-			v := *track.TrackGainDB
-			res.TrackGainDB = &v
+		} else {
+			if ctx.Err() == nil {
+				e.recordAnalysisFailure(key)
+			}
+			if track.TrackGainDB != nil {
+				v := *track.TrackGainDB
+				res.TrackGainDB = &v
+			}
 		}
 	}
 
 	if track.CoverHash != "" && e.coverExists(track.CoverHash) {
 		res.CoverHash = track.CoverHash
 	} else if e.coversDir != "" {
-		if hash, err := e.ExtractCover(ctx, track, cleanPath); err == nil {
-			res.CoverHash = hash
+		curDirModTime := dirModTimeNano(cleanPath)
+		e.mu.Lock()
+		coverBlocked := e.isCoverNegativelyCachedLocked(key, curDirModTime, e.now())
+		e.mu.Unlock()
+		if !coverBlocked {
+			if hash, err := e.ExtractCover(ctx, track, cleanPath); err == nil {
+				res.CoverHash = hash
+				e.clearMissingCover(key)
+			} else if ctx.Err() == nil {
+				e.recordMissingCover(key, curDirModTime)
+			}
 		}
 	}
 
@@ -932,4 +1117,63 @@ func (e *Extractor) coverExists(hash string) bool {
 	}
 	info, err := os.Stat(filepath.Join(e.coversDir, hash+".webp"))
 	return err == nil && !info.IsDir() && info.Size() > 0
+}
+
+// PruneOrphanCovers deletes cached .webp files in coversDir that are not present in
+// activeHashes, not currently being extracted, and older than minAge relative to now.
+func (e *Extractor) PruneOrphanCovers(activeHashes map[string]struct{}, minAge time.Duration, now time.Time) (int, error) {
+	if e.coversDir == "" {
+		return 0, nil
+	}
+	if now.IsZero() {
+		now = e.now()
+	}
+	if minAge < 0 {
+		minAge = 0
+	}
+
+	entries, err := os.ReadDir(e.coversDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+
+	removed := 0
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		name := ent.Name()
+		if !strings.HasSuffix(name, ".webp") {
+			continue
+		}
+		isTmp := strings.HasSuffix(name, ".tmp.webp")
+		hash := strings.TrimSuffix(name, ".webp")
+		if !isTmp {
+			if _, keep := activeHashes[hash]; keep {
+				continue
+			}
+			e.mu.Lock()
+			_, inflight := e.coverFlight[hash]
+			e.mu.Unlock()
+			if inflight {
+				continue
+			}
+		}
+
+		info, err := ent.Info()
+		if err != nil || info.IsDir() {
+			continue
+		}
+		if minAge > 0 && now.Sub(info.ModTime()) < minAge {
+			continue
+		}
+
+		if err := os.Remove(filepath.Join(e.coversDir, name)); err == nil {
+			removed++
+		}
+	}
+	return removed, nil
 }

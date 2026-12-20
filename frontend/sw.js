@@ -1,7 +1,7 @@
 /* sw.js — Same-origin Service Worker for full Chrome Desktop & Android WebAPK installability.
  * Strictly NEVER intercepts or caches /listen/*, /api/*, /party/*, /covers/*, playlists, or SSE streams. */
 
-const SHELL_CACHE = 'muega-shell-v2';
+const SHELL_CACHE = 'muega-shell-v3';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -50,7 +50,7 @@ self.addEventListener('fetch', (event) => {
   // start_url & offline checks pass 100% while online users always receive fresh HTML.
   if (req.mode === 'navigate' || p === '/' || p === '/index.html') {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-cache' })
         .then((res) => {
           if (res && res.ok && res.type === 'basic') {
             const copy = res.clone();
@@ -61,7 +61,7 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match('/')),
+        .catch(() => caches.match('/').then((r) => r || Response.error())),
     );
   }
 });

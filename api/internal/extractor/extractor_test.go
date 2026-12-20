@@ -460,3 +460,171 @@ func TestParseFFprobeBPMAndKey(t *testing.T) {
 		t.Fatalf("expected CamelotKey 8A, got %q", res.CamelotKey)
 	}
 }
+
+func TestPruneOrphanCovers(t *testing.T) {
+	tmp := t.TempDir()
+	cacheDir := filepath.Join(tmp, "cache")
+	ext, err := New(Options{RadioDir: tmp, CacheDir: cacheDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 20, 14, 0, 0, 0, time.UTC)
+	coversDir := filepath.Join(cacheDir, "covers")
+	mkFile := func(name string, age time.Duration) string {
+		p := filepath.Join(coversDir, name)
+		if err := os.WriteFile(p, []byte("webp-bytes"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		ts := now.Add(-age)
+		if err := os.Chtimes(p, ts, ts); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	activePath := mkFile("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.webp", 2*time.Hour)
+	oldOrphanPath := mkFile("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.webp", 25*time.Minute)
+	freshOrphanPath := mkFile("cccccccccccccccccccccccccccccccc.webp", 2*time.Minute)
+	nonWebpPath := mkFile("notes.txt", 3*time.Hour)
+
+	active := map[string]struct{}{
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {},
+	}
+	removed, err := ext.PruneOrphanCovers(active, 10*time.Minute, now)
+	if err != nil {
+		t.Fatalf("PruneOrphanCovers failed: %v", err)
+	}
+	if removed != 1 {
+		t.Fatalf("expected exactly 1 orphan removed, got %d", removed)
+	}
+	if _, err := os.Stat(oldOrphanPath); !os.IsNotExist(err) {
+		t.Fatalf("expected old orphan deleted, stat err=%v", err)
+	}
+	for _, keep := range []string{activePath, freshOrphanPath, nonWebpPath} {
+		if _, err := os.Stat(keep); err != nil {
+			t.Fatalf("expected %s preserved, stat err=%v", keep, err)
+		}
+	}
+}
+
+func TestNegativeCacheAndBoundedBackoffPreventsFFmpegLoop(t *testing.T) {
+	tmp := t.TempDir()
+	radioDir := filepath.Join(tmp, "Radio")
+	albumDir := filepath.Join(radioDir, "asphalt", "CoverlessAlbum")
+	if err := os.MkdirAll(albumDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	corruptPath := filepath.Join(albumDir, "corrupt.mp3")
+	if err := os.WriteFile(corruptPath, []byte("not-audio"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	coverlessPath := filepath.Join(albumDir, "good_no_cover.mp3")
+	if err := os.WriteFile(coverlessPath, []byte("audio-without-art"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ffmpegCallsFile := filepath.Join(tmp, "ffmpeg.calls")
+	stubFFmpeg := filepath.Join(tmp, "stub-ffmpeg.sh")
+	if err := os.WriteFile(stubFFmpeg, []byte("#!/bin/sh\necho x >> \""+ffmpegCallsFile+"\"\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stubFFprobe := filepath.Join(tmp, "stub-ffprobe.sh")
+	if err := os.WriteFile(stubFFprobe, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	countCalls := func() int {
+		b, err := os.ReadFile(ffmpegCallsFile)
+		if err != nil {
+			return 0
+		}
+		return len(strings.Split(strings.TrimSpace(string(b)), "\n"))
+	}
+
+	now := time.Date(2026, 12, 20, 14, 0, 0, 0, time.UTC)
+	ext, err := New(Options{
+		RadioDir:    radioDir,
+		CacheDir:    filepath.Join(tmp, "cache"),
+		FFmpegPath:  stubFFmpeg,
+		FFprobePath: stubFFprobe,
+		NowFn:       func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Corrupt/failing track: ProcessTrack records analysis backoff & missing cover.
+	corruptTrack := store.Track{
+		ID:          101,
+		StationSlug: "asphalt",
+		RelPath:     "CoverlessAlbum/corrupt.mp3",
+		AbsPath:     corruptPath,
+		FileSize:    9,
+		ModTime:     1000,
+	}
+	if _, err := ext.ProcessTrack(context.Background(), corruptTrack); err != nil {
+		t.Fatalf("ProcessTrack returned unexpected error: %v", err)
+	}
+	callsAfterFirst := countCalls()
+	if callsAfterFirst == 0 {
+		t.Fatal("expected initial ffmpeg attempt on corrupt track")
+	}
+
+	// Repeated Enqueue within 5m backoff window MUST return false and spawn 0 extra ffmpeg processes.
+	for i := 0; i < 5; i++ {
+		if ext.Enqueue(Job{Track: corruptTrack}) {
+			t.Fatalf("expected corrupt track Enqueue #%d suppressed during 5m backoff", i+1)
+		}
+	}
+	if countCalls() != callsAfterFirst {
+		t.Fatalf("expected 0 extra ffmpeg calls during backoff, got %d vs %d", countCalls(), callsAfterFirst)
+	}
+
+	// Advance clock 6m (>5m first backoff): Enqueue is now allowed again (and fails -> backs off 15m).
+	now = now.Add(6 * time.Minute)
+	if _, err := ext.ProcessTrack(context.Background(), corruptTrack); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(10 * time.Minute) // still within 15m second backoff
+	if ext.Enqueue(Job{Track: corruptTrack}) {
+		t.Fatal("expected corrupt track suppressed during 15m second backoff")
+	}
+
+	// 2. Analyzed v2 track without cover art: fails cover once, then negative cache blocks repeated spawns.
+	gain, cueIn, cueOut := -2.0, 0.2, 179.0
+	coverlessTrack := store.Track{
+		ID:              202,
+		StationSlug:     "asphalt",
+		RelPath:         "CoverlessAlbum/good_no_cover.mp3",
+		AbsPath:         coverlessPath,
+		FileSize:        17,
+		ModTime:         2000,
+		Artist:          "Artist",
+		Title:           "No Cover",
+		DurationSec:     180,
+		TrackGainDB:     &gain,
+		CueInSec:        &cueIn,
+		CueOutSec:       &cueOut,
+		AnalysisVersion: store.CurrentAnalysisVersion,
+	}
+	if _, err := ext.ProcessTrack(context.Background(), coverlessTrack); err != nil {
+		t.Fatal(err)
+	}
+	callsAfterCoverless := countCalls()
+	if ext.Enqueue(Job{Track: coverlessTrack}) {
+		t.Fatal("expected coverless track suppressed by negative cover cache")
+	}
+	if countCalls() != callsAfterCoverless {
+		t.Fatalf("expected 0 extra ffmpeg calls on cached coverless track")
+	}
+
+	// Updating album directory mtime (e.g. user adds cover.jpg) invalidates negative cover cache.
+	futureDirTime := time.Now().Add(2 * time.Minute)
+	if err := os.Chtimes(albumDir, futureDirTime, futureDirTime); err != nil {
+		t.Fatal(err)
+	}
+	if !ext.Enqueue(Job{Track: coverlessTrack}) {
+		t.Fatal("expected directory mtime change to invalidate negative cover cache")
+	}
+}

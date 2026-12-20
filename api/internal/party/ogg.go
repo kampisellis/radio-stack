@@ -31,10 +31,11 @@ type OpusPacket struct {
 // OggOpusReader is a pure-Go RFC 3533 / RFC 7845 streaming demuxer that extracts
 // raw Opus audio frames from an Ogg/Opus byte stream, skipping OpusHead/OpusTags.
 type OggOpusReader struct {
-	br       *bufio.Reader
-	pending  []OpusPacket
-	partial  []byte
-	inPacket bool
+	br         *bufio.Reader
+	pending    []OpusPacket
+	pendingIdx int
+	partial    []byte
+	inPacket   bool
 
 	seenHead bool
 	seenTags bool
@@ -67,9 +68,14 @@ func (o *OggOpusReader) Channels() uint8 {
 // OpusHead and OpusTags header packets are consumed internally and never returned.
 func (o *OggOpusReader) NextPacket() (OpusPacket, error) {
 	for {
-		if len(o.pending) > 0 {
-			pkt := o.pending[0]
-			o.pending = o.pending[1:]
+		if o.pendingIdx < len(o.pending) {
+			pkt := o.pending[o.pendingIdx]
+			o.pending[o.pendingIdx] = OpusPacket{}
+			o.pendingIdx++
+			if o.pendingIdx == len(o.pending) {
+				o.pending = o.pending[:0]
+				o.pendingIdx = 0
+			}
 			return pkt, nil
 		}
 		if err := o.readNextPage(); err != nil {

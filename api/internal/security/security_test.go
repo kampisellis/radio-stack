@@ -32,6 +32,27 @@ func TestClientIPTrustsXRealIPOnlyFromLoopback(t *testing.T) {
 	if got := ClientIP(r3); got != "198.51.100.42" {
 		t.Fatalf("must ignore X-Real-IP from non-loopback peer; got %q", got)
 	}
+
+	// NetBird proxy peer directly hitting radio-api (non-loopback) must not have X-Real-IP trusted,
+	// whereas Caddy on loopback forwarding the real client IPv4 or IPv6 (after trusting NetBird proxy)
+	// yields the real client IP and normalizes IPv6 to /64.
+	r4 := httptest.NewRequest(http.MethodGet, "/", nil)
+	r4.RemoteAddr = "100.76.6.187:44321"
+	r4.Header.Set("X-Real-IP", "129.152.26.140")
+	if got := ClientIP(r4); got != "100.76.6.187" {
+		t.Fatalf("must ignore X-Real-IP from non-loopback NetBird peer; got %q", got)
+	}
+
+	r5 := httptest.NewRequest(http.MethodGet, "/", nil)
+	r5.RemoteAddr = "[::1]:54321"
+	r5.Header.Set("X-Real-IP", "2a02:587:1234:5678:aaaa:bbbb:cccc:dddd")
+	gotIP := ClientIP(r5)
+	if gotIP != "2a02:587:1234:5678:aaaa:bbbb:cccc:dddd" {
+		t.Fatalf("expected IPv6 client IP from loopback Caddy X-Real-IP, got %q", gotIP)
+	}
+	if key, ok := NormalizeIPKey(gotIP); !ok || key != "2a02:587:1234:5678::/64" {
+		t.Fatalf("expected /64 key for IPv6 client, got (%q, %v)", key, ok)
+	}
 }
 
 func TestNormalizeIPKey_IPv4AndIPv6Slash64(t *testing.T) {

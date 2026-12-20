@@ -416,3 +416,99 @@ func TestSmartAutoDJHarmonicAndEnergyFlow(t *testing.T) {
 			djTransitionCost(prev, compatible), djTransitionCost(prev, medium))
 	}
 }
+
+func TestPrefetchBoundaryAvoidsBackToBackRepeatInTwoTrackLibrary(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "prefetch.db")
+
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.SetRandSource(mrand.NewSource(11))
+	st.SetNowFunc(func() time.Time { return now })
+
+	inputs := []ScannedTrackInput{
+		{RelPath: "a.mp3", AbsPath: "/radio/fuzz/a.mp3", FileSize: 100, ModTime: 1, Artist: "Artist A", Title: "Song A", Album: "Album A"},
+		{RelPath: "b.mp3", AbsPath: "/radio/fuzz/b.mp3", FileSize: 100, ModTime: 1, Artist: "Artist B", Title: "Song B", Album: "Album B"},
+	}
+	if _, err := st.SyncStationTracks(ctx, "fuzz", inputs, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Track 1 starts playing and is recorded in station_state.
+	first, err := st.NextTrack(ctx, "fuzz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.SetNowPlaying(ctx, NowPlaying{
+		TrackID:     first.ID,
+		StationSlug: "fuzz",
+		Artist:      first.Artist,
+		Title:       first.Title,
+		Album:       first.Album,
+		Duration:    180,
+		StartedAtMs: now.UnixMilli(),
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Liquidsoap prefetch=2 requests Track 2 while Track 1 is still in station_state.
+	now = now.Add(5 * time.Second)
+	second, err := st.NextTrack(ctx, "fuzz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.ID == first.ID {
+		t.Fatalf("prefetch 1 repeated track %d", first.ID)
+	}
+
+	// Liquidsoap requests the NEXT track while station_state STILL holds Track 1!
+	// Previously loadLastPlayedBoundaryTx used station_state (Track 1) and swapped Track 2 back to front (Track 2 -> Track 2).
+	now = now.Add(5 * time.Second)
+	third, err := st.NextTrack(ctx, "fuzz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.ID == second.ID {
+		t.Fatalf("prefetch=2 boundary bug: repeated prefetched track %d back-to-back (sequence: %d -> %d -> %d)",
+			second.ID, first.ID, second.ID, third.ID)
+	}
+
+	// Same-second consecutive NextTrack calls must also alternate cleanly without repeats.
+	fourth, err := st.NextTrack(ctx, "fuzz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fourth.ID == third.ID {
+		t.Fatalf("same-second NextTrack repeated track %d back-to-back", third.ID)
+	}
+
+	// Close & reopen DB (losing in-memory lastSelected): persisted tracks.last_played_at > station_state.started_at_ms must still hold.
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st2, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	st2.SetNowFunc(func() time.Time { return now.Add(5 * time.Second) })
+	now = now.Add(5 * time.Second)
+
+	// fourth was selected at T+10s (> station_state T+0s); next selection at T+15s must not repeat fourth.
+	// Ensure fourth has strictly greater last_played_at than third before reopen check by advancing clock above.
+	fifth, err := st2.NextTrack(ctx, "fuzz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(5 * time.Second)
+	sixth, err := st2.NextTrack(ctx, "fuzz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sixth.ID == fifth.ID {
+		t.Fatalf("post-reopen NextTrack repeated track %d back-to-back", fifth.ID)
+	}
+}

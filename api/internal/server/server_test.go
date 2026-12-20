@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"radio-api/internal/icecast"
 	"radio-api/internal/mock"
 	"radio-api/internal/ntfy"
+	"radio-api/internal/party"
 	"radio-api/internal/security"
 	"radio-api/internal/sse"
 	"radio-api/internal/store"
@@ -860,5 +862,229 @@ func TestAdminClearHearts(t *testing.T) {
 	}
 	if hist, err := st.GetHistory(ctx, "alpha", 10); err != nil || len(hist) != 1 {
 		t.Fatalf("expected history still preserved after both clears, got len=%d err=%v", len(hist), err)
+	}
+}
+
+func TestStaticFrontendETagAndNixEpochMtime(t *testing.T) {
+	frontDir := t.TempDir()
+	for _, sub := range []string{"js", "icons"} {
+		if err := os.MkdirAll(filepath.Join(frontDir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	nixEpoch := time.Unix(1, 0).UTC() // Canonical Nix store mtime: Thu, 01 Jan 1970 00:00:01 GMT
+	writeNixFile := func(rel, content string) {
+		p := filepath.Join(frontDir, filepath.FromSlash(rel))
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, nixEpoch, nixEpoch); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeNixFile("index.html", "<!doctype html><html>v1</html>")
+	writeNixFile("js/main.js", "console.log('v1');")
+	writeNixFile("sw.js", "const CACHE='v1';")
+	writeNixFile("manifest.json", `{"name":"radio muega"}`)
+	writeNixFile("icons/icon-192.png", "png-bytes-v1")
+
+	srv, _, _ := newTestEnv(t, false, frontDir, "")
+
+	check := func(reqPath, wantCC string) string {
+		r := httptest.NewRequest(http.MethodGet, reqPath, nil)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s: expected 200, got %d", reqPath, w.Code)
+		}
+		etag := w.Header().Get("ETag")
+		if etag == "" || !strings.HasPrefix(etag, `"`) {
+			t.Fatalf("GET %s: expected strong ETag, got %q", reqPath, etag)
+		}
+		if lm := w.Header().Get("Last-Modified"); lm != "" {
+			t.Fatalf("GET %s: expected Last-Modified omitted for Nix epoch mtime=1, got %q", reqPath, lm)
+		}
+		if cc := w.Header().Get("Cache-Control"); cc != wantCC {
+			t.Fatalf("GET %s: expected Cache-Control %q, got %q", reqPath, wantCC, cc)
+		}
+
+		// Stale If-Modified-Since: 1970-01-01 00:00:01 GMT must NEVER return 304!
+		rIMS := httptest.NewRequest(http.MethodGet, reqPath, nil)
+		rIMS.Header.Set("If-Modified-Since", "Thu, 01 Jan 1970 00:00:01 GMT")
+		wIMS := httptest.NewRecorder()
+		srv.ServeHTTP(wIMS, rIMS)
+		if wIMS.Code != http.StatusOK {
+			t.Fatalf("GET %s with Nix 1970 If-Modified-Since: expected 200, got %d", reqPath, wIMS.Code)
+		}
+
+		// Matching If-None-Match returns fast 304 Not Modified.
+		rINM := httptest.NewRequest(http.MethodGet, reqPath, nil)
+		rINM.Header.Set("If-None-Match", etag)
+		wINM := httptest.NewRecorder()
+		srv.ServeHTTP(wINM, rINM)
+		if wINM.Code != http.StatusNotModified {
+			t.Fatalf("GET %s with matching ETag: expected 304, got %d", reqPath, wINM.Code)
+		}
+		return etag
+	}
+
+	etagRootV1 := check("/", "no-cache")
+	etagMainV1 := check("/js/main.js", "no-cache")
+	etagSWV1 := check("/sw.js", "no-cache")
+	_ = check("/manifest.json", "no-cache")
+	_ = check("/icons/icon-192.png", "public, max-age=604800")
+
+	// Simulate a new Nix deploy: new frontend store directory with same mtime=1 but updated content.
+	frontDirV2 := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(frontDirV2, "js"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeNixV2 := func(rel, content string) {
+		p := filepath.Join(frontDirV2, filepath.FromSlash(rel))
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, nixEpoch, nixEpoch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeNixV2("index.html", "<!doctype html><html>v2</html>")
+	writeNixV2("js/main.js", "console.log('v2');")
+	writeNixV2("sw.js", "const CACHE='v2';")
+
+	srvV2, _, _ := newTestEnv(t, false, frontDirV2, "")
+	for _, tc := range []struct {
+		path    string
+		oldETag string
+		want    string
+	}{
+		{"/", etagRootV1, "v2"},
+		{"/js/main.js", etagMainV1, "v2"},
+		{"/sw.js", etagSWV1, "v2"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		r.Header.Set("If-None-Match", tc.oldETag)
+		w := httptest.NewRecorder()
+		srvV2.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("deploy v2 %s with old ETag: expected 200, got %d", tc.path, w.Code)
+		}
+		if !strings.Contains(w.Body.String(), tc.want) {
+			t.Fatalf("deploy v2 %s body missing %q: %q", tc.path, tc.want, w.Body.String())
+		}
+		if w.Header().Get("ETag") == tc.oldETag {
+			t.Fatalf("deploy v2 %s ETag did not change", tc.path)
+		}
+	}
+}
+
+func TestGracefulShutdownWithActiveSSE(t *testing.T) {
+	srv, _, broker := newTestEnv(t, false, "", "")
+
+	rootCtx, cancelRoot := context.WithCancel(context.Background())
+	defer cancelRoot()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpSrv := &http.Server{
+		Handler:     srv,
+		BaseContext: func(net.Listener) context.Context { return rootCtx },
+	}
+	serveDone := make(chan error, 1)
+	go func() {
+		serveDone <- httpSrv.Serve(ln)
+	}()
+
+	// Open a live SSE connection and wait until the initial ": connected" comment arrives.
+	resp, err := http.Get("http://" + ln.Addr().String() + "/api/events")
+	if err != nil {
+		t.Fatalf("GET /api/events failed: %v", err)
+	}
+	defer resp.Body.Close()
+	buf := make([]byte, 32)
+	if n, err := resp.Body.Read(buf); err != nil || !strings.Contains(string(buf[:n]), "connected") {
+		t.Fatalf("expected initial SSE connected frame, got n=%d err=%v data=%q", n, err, string(buf[:n]))
+	}
+
+	// Trigger graceful shutdown sequence identical to main.go.
+	start := time.Now()
+	cancelRoot()
+	broker.Close()
+	shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer shutCancel()
+	if err := httpSrv.Shutdown(shutCtx); err != nil {
+		t.Fatalf("graceful Shutdown with active SSE failed: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("graceful shutdown took too long (%v > 1s)", elapsed)
+	}
+	if err := <-serveDone; err != nil && err != http.ErrServerClosed {
+		t.Fatalf("unexpected Serve error: %v", err)
+	}
+}
+
+func TestBannedIPBlockedOnEventsAndPartyTime(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := &config.Config{
+		SiteName:         "unit test radio",
+		Stations:         []config.Station{{Slug: "alpha", Name: "ALPHA", Mount: "/listen/alpha"}},
+		AllowedHosts:     []string{"radio.unit.test"},
+		StateDir:         tmp,
+		CacheDir:         tmp,
+		InternalAPIToken: "internal-secret",
+		AdminToken:       "admin-secret",
+	}
+	if err := cfg.NormalizeAndValidate(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(tmp, "radio.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	hub := party.NewHub(party.Options{Stations: cfg.Stations})
+	srv, err := New(Dependencies{
+		Config:   cfg,
+		Store:    st,
+		PartyHub: hub,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Ban an IPv6 /64 via store.
+	ipKey, ok := security.NormalizeIPKey("2001:db8:feed:cafe::1")
+	if !ok {
+		t.Fatal("failed to normalize IPv6")
+	}
+	if err := st.BanIP(context.Background(), ipKey, "abuse", 0); err != nil {
+		t.Fatal(err)
+	}
+
+	// Different host inside same banned /64 must receive 403 on BOTH /api/events and /api/party/time.
+	for _, ep := range []string{"/api/events", "/api/party/time"} {
+		req := httptest.NewRequest(http.MethodGet, ep, nil)
+		req.RemoteAddr = "127.0.0.1:4444"
+		req.Header.Set("X-Real-IP", "2001:db8:feed:cafe::9999")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("GET %s for banned IPv6 /64: expected 403, got %d (%s)", ep, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Unbanned IP gets 200 on /api/party/time.
+	reqOK := httptest.NewRequest(http.MethodGet, "/api/party/time", nil)
+	reqOK.RemoteAddr = "127.0.0.1:4444"
+	reqOK.Header.Set("X-Real-IP", "203.0.113.55")
+	recOK := httptest.NewRecorder()
+	srv.ServeHTTP(recOK, reqOK)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("GET /api/party/time for unbanned IP: expected 200, got %d", recOK.Code)
 	}
 }

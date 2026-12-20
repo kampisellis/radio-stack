@@ -152,3 +152,60 @@ func TestScannerExtensionFilterSymlinkGuardAndStabilityCheck(t *testing.T) {
 		t.Fatalf("expected deleted track removed from DB, got %+v", tracks)
 	}
 }
+
+func TestScannerPrunesDeletedPendingEntries(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	radioDir := filepath.Join(tmp, "Radio")
+	stationDir := filepath.Join(radioDir, "riot")
+	if err := os.MkdirAll(stationDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	tempUpload := filepath.Join(stationDir, "partial-upload.mp3")
+	if err := os.WriteFile(tempUpload, []byte("incomplete"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(tempUpload, now.Add(-1*time.Second), now.Add(-1*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.Open(filepath.Join(tmp, "radio.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	sc := New(Options{
+		RadioDir:     radioDir,
+		Stations:     []config.Station{{Slug: "riot", Name: "RIOT"}},
+		Store:        st,
+		StabilityAge: 10 * time.Second,
+		NowFn:        func() time.Time { return now },
+	})
+
+	if err := sc.ScanStation(ctx, "riot"); err != nil {
+		t.Fatal(err)
+	}
+	sc.mu.Lock()
+	pendingAfterFirst := len(sc.pending)
+	sc.mu.Unlock()
+	if pendingAfterFirst != 1 {
+		t.Fatalf("expected 1 pending entry for fresh file, got %d", pendingAfterFirst)
+	}
+
+	// File disappears before reaching stabilityAge -> pending map must prune it on next scan.
+	if err := os.Remove(tempUpload); err != nil {
+		t.Fatal(err)
+	}
+	if err := sc.ScanStation(ctx, "riot"); err != nil {
+		t.Fatal(err)
+	}
+	sc.mu.Lock()
+	pendingAfterDelete := len(sc.pending)
+	sc.mu.Unlock()
+	if pendingAfterDelete != 0 {
+		t.Fatalf("expected 0 pending entries after deleted temp file rescan, got %d", pendingAfterDelete)
+	}
+}

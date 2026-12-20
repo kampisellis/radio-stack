@@ -122,3 +122,54 @@ func TestBrokerServeHTTPHeadersAndKeepalive(t *testing.T) {
 		t.Fatalf("expected keepalive frame, got %q", body)
 	}
 }
+
+func TestBrokerCloseDisconnectsActiveStreamsAndRejectsNew(t *testing.T) {
+	b := NewBroker(Options{
+		MaxPerIP:  5,
+		MaxGlobal: 10,
+		Keepalive: 10 * time.Second,
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/events", nil)
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		b.ServeHTTP(rec, req, "198.51.100.77")
+	}()
+
+	// Wait until subscriber is registered.
+	deadline := time.Now().Add(time.Second)
+	for b.Count() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if b.Count() != 1 {
+		t.Fatalf("expected 1 active subscriber, got %d", b.Count())
+	}
+
+	start := time.Now()
+	b.Close()
+	b.Close() // idempotent
+
+	select {
+	case <-done:
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("ServeHTTP took too long to exit after Close: %v", elapsed)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("ServeHTTP did not exit promptly after Broker.Close()")
+	}
+
+	if got := b.Count(); got != 0 {
+		t.Fatalf("expected 0 subscribers after Close, got %d", got)
+	}
+	if _, err := b.Subscribe("198.51.100.77"); err != ErrBrokerClosed {
+		t.Fatalf("expected ErrBrokerClosed after Close, got %v", err)
+	}
+
+	rec2 := httptest.NewRecorder()
+	b.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/api/events", nil), "198.51.100.77")
+	if rec2.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 for ServeHTTP after Close, got %d", rec2.Code)
+	}
+}

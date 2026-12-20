@@ -43,8 +43,10 @@ type Scanner struct {
 	nowFn        func() time.Time
 	logger       *slog.Logger
 
-	mu      sync.Mutex
-	pending map[string]fileObservation
+	mu                 sync.Mutex
+	pending            map[string]fileObservation
+	initialCoverGCDone bool
+	lastCoverGC        time.Time
 }
 
 // Options configures a Scanner.
@@ -80,17 +82,46 @@ func New(opts Options) *Scanner {
 	}
 }
 
-// ScanAll scans all configured stations once.
+// ScanAll scans all configured stations once and runs orphan cover cache GC when safe.
 func (s *Scanner) ScanAll(ctx context.Context) error {
 	if s.radioDir == "" {
 		return nil
 	}
+	allOK := true
+	anyChanges := false
 	for _, st := range s.stations {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := s.ScanStation(ctx, st.Slug); err != nil {
+		changed, err := s.scanStation(ctx, st.Slug)
+		if err != nil {
+			allOK = false
 			s.logger.Warn("station scan failed", "station", st.Slug, "err", err)
+		} else if changed {
+			anyChanges = true
+		}
+	}
+
+	if allOK && s.extractor != nil && ctx.Err() == nil {
+		now := s.nowFn()
+		s.mu.Lock()
+		shouldGC := !s.initialCoverGCDone || anyChanges || now.Sub(s.lastCoverGC) >= time.Hour
+		s.mu.Unlock()
+		if shouldGC {
+			if active, err := s.store.ActiveCoverHashes(ctx); err == nil {
+				removed, gcErr := s.extractor.PruneOrphanCovers(active, 10*time.Minute, now)
+				if gcErr != nil {
+					s.logger.Warn("orphan cover cache gc failed", "err", gcErr)
+				} else {
+					s.mu.Lock()
+					s.initialCoverGCDone = true
+					s.lastCoverGC = now
+					s.mu.Unlock()
+					if removed > 0 {
+						s.logger.Info("pruned orphan covers from cache", "removed", removed, "active", len(active))
+					}
+				}
+			}
 		}
 	}
 	return nil
@@ -98,21 +129,32 @@ func (s *Scanner) ScanAll(ctx context.Context) error {
 
 // ScanStation scans `<radioDir>/<slug>` recursively and reconciles stable tracks into SQLite.
 func (s *Scanner) ScanStation(ctx context.Context, stationSlug string) error {
+	_, err := s.scanStation(ctx, stationSlug)
+	return err
+}
+
+func (s *Scanner) scanStation(ctx context.Context, stationSlug string) (bool, error) {
 	stationDir := filepath.Join(s.radioDir, stationSlug)
+	cleanStationDir := filepath.Clean(stationDir)
+	if resolved, err := filepath.EvalSymlinks(stationDir); err == nil {
+		cleanStationDir = filepath.Clean(resolved)
+	}
 
 	info, err := os.Stat(stationDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil
+			s.prunePendingUnder(cleanStationDir, nil)
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	if !info.IsDir() {
-		return nil
+		return false, nil
 	}
 
 	now := s.nowFn()
 	seenOnDisk := make(map[string]struct{})
+	seenAbs := make(map[string]struct{})
 	var stableInputs []store.ScannedTrackInput
 
 	walkErr := filepath.WalkDir(stationDir, func(path string, d fs.DirEntry, err error) error {
@@ -156,6 +198,7 @@ func (s *Scanner) ScanStation(ctx context.Context, stationSlug string) error {
 		}
 		rel = filepath.ToSlash(rel)
 		seenOnDisk[rel] = struct{}{}
+		seenAbs[cleanAbs] = struct{}{}
 
 		// Stability check: ignore 0-byte files, files modified more recently than
 		// stabilityAge, or files whose (size, modTime) changed since the last observation.
@@ -176,14 +219,16 @@ func (s *Scanner) ScanStation(ctx context.Context, stationSlug string) error {
 		return nil
 	})
 	if walkErr != nil {
-		return walkErr
+		return false, walkErr
 	}
+
+	s.prunePendingUnder(cleanStationDir, seenAbs)
 
 	// Determine tracks removed from disk (only those genuinely absent from seenOnDisk,
 	// so temporarily unstable files are NOT deleted).
 	existingTracks, err := s.store.ListStationTracks(ctx, stationSlug)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var toRemove []string
 	for _, t := range existingTracks {
@@ -194,7 +239,7 @@ func (s *Scanner) ScanStation(ctx context.Context, stationSlug string) error {
 
 	syncRes, err := s.store.SyncStationTracks(ctx, stationSlug, stableInputs, toRemove)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	// Enqueue background cover + duration + acoustic Auto-DJ extraction for newly added/updated tracks,
@@ -205,7 +250,22 @@ func (s *Scanner) ScanStation(ctx context.Context, stationSlug string) error {
 		s.enqueueBackfillForStation(ctx, stationSlug, 120)
 	}
 
-	return nil
+	changed := syncRes.Removed > 0 || len(syncRes.Updated) > 0
+	return changed, nil
+}
+
+func (s *Scanner) prunePendingUnder(cleanStationDir string, seenAbs map[string]struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for p := range s.pending {
+		rel, err := filepath.Rel(cleanStationDir, p)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			continue
+		}
+		if _, ok := seenAbs[p]; !ok {
+			delete(s.pending, p)
+		}
+	}
 }
 
 func (s *Scanner) enqueueTracks(tracks []store.Track) {

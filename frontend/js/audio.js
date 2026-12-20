@@ -68,7 +68,11 @@ export function createAudioEngine({
 
   function supportsCaptureStream(el) {
     if (!el || ios) return false;
-    return typeof el.captureStream === 'function' || typeof el.mozCaptureStream === 'function';
+    // Use standard non-hijacking captureStream() only (Chromium).
+    // Firefox's non-standard mozCaptureStream mutes hardware <audio> playback
+    // unless routed back to audioCtx.destination; Firefox falls back cleanly to
+    // createMediaElementSource -> destination + analysisFilterNode.
+    return typeof el.captureStream === 'function';
   }
 
   function cancelVolumeRamp() {
@@ -281,10 +285,7 @@ export function createAudioEngine({
       return false;
     }
     try {
-      const stream =
-        typeof audioEl.captureStream === 'function'
-          ? audioEl.captureStream()
-          : audioEl.mozCaptureStream();
+      const stream = audioEl.captureStream();
       if (!stream) return false;
       const tracks = typeof stream.getAudioTracks === 'function' ? stream.getAudioTracks() : [];
       if (tracks.length === 0 && audioEl.readyState < 2) {

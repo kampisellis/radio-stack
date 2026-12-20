@@ -138,10 +138,11 @@ type SyncResult struct {
 
 // Store wraps Pure-Go SQLite persistence for radio-api.
 type Store struct {
-	db    *sql.DB
-	mu    sync.Mutex
-	rng   *mrand.Rand
-	nowFn func() time.Time
+	db           *sql.DB
+	mu           sync.Mutex
+	rng          *mrand.Rand
+	nowFn        func() time.Time
+	lastSelected map[string]int64
 }
 
 // Open initializes the SQLite database at dbPath with WAL mode and strict single-writer config.
@@ -178,9 +179,10 @@ func Open(dbPath string) (*Store, error) {
 	}
 
 	return &Store{
-		db:    db,
-		rng:   newCryptoSeededRand(),
-		nowFn: time.Now,
+		db:           db,
+		rng:          newCryptoSeededRand(),
+		nowFn:        time.Now,
+		lastSelected: make(map[string]int64),
 	}, nil
 }
 
@@ -1065,4 +1067,45 @@ func (s *Store) Prune(ctx context.Context, stationSlugs []string) error {
 	}
 
 	return tx.Commit()
+}
+
+// ActiveCoverHashes returns the set of all non-empty cover hashes referenced by tracks or station_state.
+func (s *Store) ActiveCoverHashes(ctx context.Context) (map[string]struct{}, error) {
+	set := make(map[string]struct{})
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT cover_hash FROM tracks WHERE cover_hash != ''`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if h != "" {
+			set[h] = struct{}{}
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	sRows, err := s.db.QueryContext(ctx, `SELECT DISTINCT cover FROM station_state WHERE cover != ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer sRows.Close()
+	for sRows.Next() {
+		var c string
+		if err := sRows.Scan(&c); err != nil {
+			return nil, err
+		}
+		c = strings.TrimPrefix(c, "/covers/")
+		c = strings.TrimSuffix(c, ".webp")
+		if c != "" {
+			set[c] = struct{}{}
+		}
+	}
+	return set, sRows.Err()
 }

@@ -285,6 +285,7 @@ export function createAsciiRenderer(asciiEl) {
   }
 
   function initWebGL() {
+    useGpu = false;
     if (!asciiEl) return false;
     try {
       gl = asciiEl.getContext('webgl2', {
