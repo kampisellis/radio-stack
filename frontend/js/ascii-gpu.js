@@ -85,9 +85,9 @@ vec3 hsv2rgb(vec3 hsv) {
 
 vec2 applyAudioUV(vec2 uv) {
   // Smooth, hypnotic low-end breathing driven strictly by sub-bass & kick envelopes (zero jitter)
-  float kickDrive = u_beat * 0.56 + u_bass * 0.44;
-  float swellDrive = u_react.y * u_bass * 0.026;
-  float zoom = 1.0 - clamp(u_react.x * kickDrive + swellDrive, 0.0, 0.045);
+  float bassBreathe = clamp(u_beat * 0.58 + u_bass * 0.52, 0.0, 1.05);
+  float swellDrive = u_react.y * u_bass * 0.022;
+  float zoom = 1.0 - clamp(u_react.x * bassBreathe + swellDrive, 0.0, 0.036);
   vec2 centered = uv - 0.5;
   vec2 p = centered * zoom + 0.5;
   p.y += u_react.z * (u_bass * 0.72 + u_beat * 0.28);
@@ -154,8 +154,8 @@ void main() {
       float invSpan = 1.0 / max(0.35, 1.0 - effBlackFloor);
       float floored = max(0.0, (lum - effBlackFloor) * invSpan);
       if (floored > 0.001) {
-        // Gentle, bounded bass-driven density breathing (never flashes or strobes)
-        float beatDensity = 1.0 + min(0.11, u_beat * u_beatBoost + u_bass * 0.045);
+        // Warm, bounded bass-driven density breathing (Reinhard knee + washDamp prevent flashes/strobes)
+        float beatDensity = 1.0 + min(0.24, u_beat * u_beatBoost + u_bass * 0.065);
         float lifted = pow(floored, u_gamma) * u_contrast * beatDensity * washDamp;
         // True Reinhard soft-knee compression prevents bright veils and sudden peak jumps
         val = clamp(lifted / (1.0 + u_highlightKnee * lifted), 0.0, 0.999);
@@ -194,7 +194,7 @@ void main() {
     // Soft-knee luminance ceiling (raw src white cannot bypass highlight compression; zero strobe lift)
     float swellLift = u_react.y * u_bass * 0.08;
     float calmBreath = u_react.w * (u_bass * 0.78 + u_energy * 0.22) * 0.65;
-    float beatLift = min(0.12, u_beat * (0.06 + u_beatBoost * 0.14) + u_bass * 0.04 + swellLift + calmBreath);
+    float beatLift = min(0.20, u_beat * (0.07 + u_beatBoost * 0.28) + u_bass * 0.065 + swellLift + calmBreath);
     float srcSoft = (srcHsv.z * washDamp) / (1.0 + 0.55 * srcHsv.z);
     float baseV = mix(pow(val, 0.90), srcSoft, 0.32);
     float rawV = baseV * (0.82 + beatLift);

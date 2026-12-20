@@ -448,8 +448,8 @@ export function createAudioEngine({
     if (!analyserNode) {
       analyserNode = audioCtx.createAnalyser();
       analyserNode.fftSize = 512;
-      // Smooth 0.72 time constant tracks sub-bass/kick flow cleanly without nervous flicker
-      analyserNode.smoothingTimeConstant = 0.72;
+      // Balanced 0.56 time constant tracks sub-bass/kick pulses responsively without nervous flicker
+      analyserNode.smoothingTimeConstant = 0.56;
     }
     if (!analysisFilterNode) {
       analysisFilterNode = audioCtx.createBiquadFilter();

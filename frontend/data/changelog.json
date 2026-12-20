@@ -1,6 +1,15 @@
 [
   {
     "date": "2026-12-20",
+    "version": "v0.7.5",
+    "title": "Refined Sub-Bass Pulse & Pre-Zen Uncanny Idle Text Drift",
+    "entries": [
+      "Tuned GPU ASCII bass reactivity for a warmer, more tactile low-end pulse without introducing flashes or washouts: lowered AnalyserNode smoothingTimeConstant to 0.56, raised beatFlux attack to 0.44, calibrated per-station beatBoost (0.16-0.22), subtle bass zoom/breathe (0.6%-2.8%), and smooth sub-bass elapsedTime groove boost (+8%-16%) while keeping DynamicsCompressorNode headroom, blackFloor, 5-point washout guard, and Reinhard ceiling (<= 0.84) intact.",
+      "Added a barely perceptible Pre-Zen 'Uncanny Idle Text Drift' phase (zen.js / zen.css) using 16 static GPU-composited CSS transform variants (zero inline styles, zero @keyframes, zero layout shift): after zenDelay (30s), visible UI characters gently tilt (+-0.6deg to +-3.5deg) over 7.5s before fading into Zen Mode, and glide magnetically back to alignment over 2.6-3.5s on wake before cleanly unwrapping back to native text nodes."
+    ]
+  },
+  {
+    "date": "2026-12-20",
     "version": "v0.7.4",
     "title": "Butterchurn Anti-Flash & Washout Optimization — Dynamics-Leveled Visuals, Single-Pass ASCII Guard & 192 Screened Presets",
     "entries": [

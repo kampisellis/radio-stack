@@ -67,8 +67,9 @@ export const STATION_VISUAL_PROFILES = {
     blackFloor: 0.12,
     gamma: 1.12,
     highlightKnee: 0.58,
-    react: [0.024, 0.06, 0.0, 0.03],
-    beatBoost: 0.11,
+    react: [0.024, 0.07, 0.0, 0.03],
+    beatBoost: 0.21,
+    bassFlowBoost: 0.14,
     sparkleStrength: 0.0,
     presets: STATION_PRESET_POOLS.riot,
   },
@@ -99,8 +100,9 @@ export const STATION_VISUAL_PROFILES = {
     blackFloor: 0.12,
     gamma: 1.12,
     highlightKnee: 0.58,
-    react: [0.026, 0.07, 0.008, 0.03],
-    beatBoost: 0.12,
+    react: [0.026, 0.08, 0.008, 0.03],
+    beatBoost: 0.22,
+    bassFlowBoost: 0.15,
     sparkleStrength: 0.0,
     presets: STATION_PRESET_POOLS.asphalt,
   },
@@ -131,8 +133,9 @@ export const STATION_VISUAL_PROFILES = {
     blackFloor: 0.11,
     gamma: 1.1,
     highlightKnee: 0.55,
-    react: [0.028, 0.075, 0.0, 0.03],
-    beatBoost: 0.12,
+    react: [0.028, 0.08, 0.0, 0.03],
+    beatBoost: 0.22,
+    bassFlowBoost: 0.16,
     sparkleStrength: 0.0,
     presets: STATION_PRESET_POOLS.pulse,
   },
@@ -163,8 +166,9 @@ export const STATION_VISUAL_PROFILES = {
     blackFloor: 0.11,
     gamma: 1.1,
     highlightKnee: 0.55,
-    react: [0.022, 0.11, 0.01, 0.06],
-    beatBoost: 0.11,
+    react: [0.019, 0.11, 0.008, 0.05],
+    beatBoost: 0.19,
+    bassFlowBoost: 0.14,
     sparkleStrength: 0.0,
     presets: STATION_PRESET_POOLS.groove,
   },
@@ -195,8 +199,9 @@ export const STATION_VISUAL_PROFILES = {
     blackFloor: 0.11,
     gamma: 1.08,
     highlightKnee: 0.54,
-    react: [0.022, 0.12, 0.004, 0.06],
-    beatBoost: 0.1,
+    react: [0.016, 0.10, 0.004, 0.05],
+    beatBoost: 0.18,
+    bassFlowBoost: 0.12,
     sparkleStrength: 0.0,
     presets: STATION_PRESET_POOLS.fuzz,
   },
@@ -227,8 +232,9 @@ export const STATION_VISUAL_PROFILES = {
     blackFloor: 0.13,
     gamma: 1.14,
     highlightKnee: 0.6,
-    react: [0.014, 0.07, 0.0, 0.11],
-    beatBoost: 0.08,
+    react: [0.006, 0.04, 0.0, 0.09],
+    beatBoost: 0.16,
+    bassFlowBoost: 0.08,
     sparkleStrength: 0.0,
     presets: STATION_PRESET_POOLS.nocturne,
   },
@@ -261,8 +267,9 @@ const DEFAULT_VISUAL_PROFILE = {
   blackFloor: 0.115,
   gamma: 1.1,
   highlightKnee: 0.56,
-  react: [0.022, 0.08, 0.0, 0.04],
-  beatBoost: 0.11,
+  react: [0.02, 0.08, 0.0, 0.04],
+  beatBoost: 0.19,
+  bassFlowBoost: 0.12,
   sparkleStrength: 0.0,
   presets: [],
 };
@@ -1369,7 +1376,7 @@ export function createVisualizer({
     const w = activeProfile.bandWeights || DEFAULT_VISUAL_PROFILE.bandWeights;
     sEnergy = Math.max(0, Math.min(1, w.bass * sBass + w.mid * sMid + w.high * sHigh));
 
-    const beatAtk = 1 - Math.pow(1 - 0.28, frames60);
+    const beatAtk = 1 - Math.pow(1 - 0.44, frames60);
     const beatRel = 1 - Math.pow(1 - Math.min(0.18, activeProfile.beatRelease || 0.09), frames60);
     beatFlux += (normBeat > beatFlux ? beatAtk : beatRel) * (normBeat - beatFlux);
 
@@ -1628,7 +1635,7 @@ export function createVisualizer({
     const bannerAlpha = getBannerAlpha();
     const bKey = bannerAlpha > 0.005 ? ensureBannerCanvas(cols, rows, metrics.charW, metrics.cellH) : '';
 
-    const audioDensityLift = Math.min(0.08, sBass * 0.045 + beatFlux * 0.045);
+    const audioDensityLift = Math.min(0.13, sBass * 0.06 + beatFlux * 0.08);
     const effectiveContrast = (activeProfile.contrast || 1.22) * (1 + audioDensityLift);
     const contourGain = 2.6 + sBass * 0.55 + beatFlux * 0.45;
 
@@ -1659,7 +1666,7 @@ export function createVisualizer({
       energy: sEnergy,
       react: activeProfile.react || DEFAULT_VISUAL_PROFILE.react,
       beatBoost: Number(activeProfile.beatBoost) || DEFAULT_VISUAL_PROFILE.beatBoost,
-      sparkleStrength: Number(activeProfile.sparkleStrength) || 0.5,
+      sparkleStrength: Number(activeProfile.sparkleStrength) || 0.0,
       bannerCanvas: bKey ? bannerCanvas : null,
       bannerKey: bKey,
       bannerAlpha,
@@ -1830,7 +1837,10 @@ export function createVisualizer({
           if (bcViz.outputGl) {
             ctx.setTransform(1, 0, 0, 1, 0, 0);
           }
-          bcViz.render({ elapsedTime: bcDt * effFlow });
+          const bassFlowBoost = Number(activeProfile.bassFlowBoost) || 0.12;
+          const bassEnv = Math.max(0, Math.min(1, sBass * 0.72 + beatFlux * 0.28));
+          const dynamicFlow = effFlow * (1 + bassEnv * bassFlowBoost);
+          bcViz.render({ elapsedTime: bcDt * dynamicFlow });
           renderedOk = true;
           consecutiveRenderErrors = 0;
         } catch (err) {
