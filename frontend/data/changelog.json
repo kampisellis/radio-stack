@@ -1,6 +1,15 @@
 [
   {
     "date": "2026-12-20",
+    "version": "v0.7.7",
+    "title": "Zen Mode & Uncanny Text Drift Enabled on Mobile with 2-Step Wake Tap",
+    "entries": [
+      "Enabled Zen Mode and the Pre-Zen uncanny idle text drift by default on Mobile/touch devices as well as Desktop (zenMode: true, zenDelay: 60s), with a clean localStorage v8->v9 migration that upgrades old touch defaults while preserving manual user opt-outs.",
+      "Added a one-shot wake-click guard between zen.js and main.js so tapping the screen during text drift (body.zen-drift) or Zen fade-out (body.zen-active) wakes the GUI cleanly without pausing playback, a subsequent tap pauses normally, tapping when the GUI is already awake pauses/plays immediately, and explicit trackbar [ || ] taps always work."
+    ]
+  },
+  {
+    "date": "2026-12-20",
     "version": "v0.7.6",
     "title": "Refined Pre-Zen Drift Cadence, Subtler Angles & Slow Zen Fade-Out",
     "entries": [

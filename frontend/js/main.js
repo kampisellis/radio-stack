@@ -845,6 +845,7 @@ function isBackgroundToggleTarget(target) {
 
 document.addEventListener('click', (ev) => {
   if (ev.defaultPrevented) return;
+  const wokeFromZen = zen.consumeWakeClick();
   const dropdownWasOpen = Boolean(channelSelector && channelSelector.classList.contains('open'));
   if (dropdownWasOpen && !channelSelector.contains(ev.target)) {
     toggleDropdown(false);
@@ -868,6 +869,8 @@ document.addEventListener('click', (ev) => {
 
   const sel = window.getSelection ? window.getSelection().toString() : '';
   if (sel && sel.length > 0) return;
+
+  if (wokeFromZen) return;
 
   if (isBackgroundToggleTarget(ev.target)) {
     handlePlayPauseToggle();
@@ -1115,6 +1118,7 @@ window.__RADIO_PARTY__ = {
   setSleepTimerMinutes,
   getChatUnreadCount: () => panels.getChatUnreadCount(),
   isZenActive: () => zen.isActive(),
+  isZenDrift: () => zen.isDrift(),
   enter: (slug) => enterPartyMode(slug),
   leave: (opts) => exitPartyMode(opts),
   switchStation: (slug) => selectStation(slug, { userInitiated: true }),

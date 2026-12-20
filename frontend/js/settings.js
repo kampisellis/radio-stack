@@ -1,7 +1,7 @@
 /* settings.js — persisted user preferences + device capability detection */
 
-const SETTINGS_KEY = 'radio_settings_v8';
-const LEGACY_KEYS = ['radio_settings_v7', 'radio_settings_v6', 'radio_settings_v5', 'radio_settings_v4'];
+const SETTINGS_KEY = 'radio_settings_v9';
+const LEGACY_KEYS = ['radio_settings_v8', 'radio_settings_v7', 'radio_settings_v6', 'radio_settings_v5', 'radio_settings_v4'];
 const LEGACY_DEFAULT_ZEN_DELAY = 30;
 const STALE_KEYS = ['radio_preset_lock', 'radio_locked_preset', 'radio_viz_engine'];
 const VALID_VISUAL_MODES = new Set(['auto', 'ascii', 'hybrid', 'fluid']);
@@ -20,7 +20,6 @@ export function isIOSSafari() {
 }
 
 export function getDefaultSettings() {
-  const touch = isTouchDevice();
   return {
     visualizer: true,
     visualMode: 'auto',
@@ -36,7 +35,7 @@ export function getDefaultSettings() {
     panelChat: true,
     panelHearts: true,
     panelCover: true,
-    zenMode: !touch,
+    zenMode: true,
     zenDelay: 60,
     metadataDelay: 4.5,
     volume: 0.8,
@@ -100,7 +99,7 @@ function sanitizeSettings(raw) {
 
   const visualMode = sanitizeVisualMode(raw.visualMode, raw.asciiFilter);
 
-  // Explicitly allowlist only clean v7 settings keys so stale/corrupt legacy flags
+  // Explicitly allowlist only clean v9 settings keys so stale/corrupt legacy flags
   // (e.g. presetLocked, lockedPreset, old engine/mode strings) can never stick.
   return {
     visualizer: typeof raw.visualizer === 'boolean' ? raw.visualizer : defaults.visualizer,
@@ -146,7 +145,8 @@ function loadSettings() {
       const clean = sanitizeSettings(parsed);
       return clean;
     }
-    // Migrate v7/v6/v5/v4 preferences cleanly into v8 (upgrading old default zenDelay 30s -> 60s)
+    // Migrate v8/v7/v6/v5/v4 preferences cleanly into v9
+    // (upgrading old default zenDelay 30s -> 60s from <=v7, and old touch default zenMode false -> true)
     for (const key of LEGACY_KEYS) {
       const legacyRaw = window.localStorage.getItem(key);
       if (legacyRaw) {
@@ -154,8 +154,11 @@ function loadSettings() {
           const legacy = JSON.parse(legacyRaw);
           if (legacy && typeof legacy === 'object') {
             const migrated = sanitizeSettings(legacy);
-            if (Number(legacy.zenDelay) === LEGACY_DEFAULT_ZEN_DELAY) {
+            if (key !== 'radio_settings_v8' && Number(legacy.zenDelay) === LEGACY_DEFAULT_ZEN_DELAY) {
               migrated.zenDelay = getDefaultSettings().zenDelay;
+            }
+            if (isTouchDevice() && legacy.zenMode === false) {
+              migrated.zenMode = true;
             }
             persistSettings(migrated);
             return migrated;

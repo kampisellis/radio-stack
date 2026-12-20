@@ -1,7 +1,8 @@
-/* zen.js — idle auto-fade controller with pre-Zen uncanny text drift & slow return (default 60s: 20s drift, 60s fade-out, 0=OFF, off on touch) */
+/* zen.js — idle auto-fade controller with pre-Zen uncanny text drift & slow return (default 60s: 20s drift, 60s fade-out, 0=OFF, enabled by default on desktop & touch) */
 
 const DEFAULT_DELAY_SEC = 60;
 const UNWRAP_AFTER_MS = 4900;
+const WAKE_CLICK_TTL_MS = 450;
 const MAX_DRIFT_CHARS = 400;
 const DRIFT_VARIANTS = 16;
 
@@ -56,6 +57,7 @@ export function createZenController({ isBlocked }) {
   let zenActive = false;
   let isWrapped = false;
   let manualLockUntilMs = 0;
+  let wakeClickUntilMs = 0;
   let driftSeed = 0;
 
   function prefersReducedMotion() {
@@ -332,6 +334,7 @@ export function createZenController({ isBlocked }) {
   function exitZen({ immediateUnwrap = false } = {}) {
     clearPhase2Timer();
     cancelDriftFrames();
+    wakeClickUntilMs = 0;
 
     if (zenActive) {
       zenActive = false;
@@ -484,6 +487,25 @@ export function createZenController({ isBlocked }) {
     return true;
   }
 
+  function consumeWakeClick() {
+    if (wakeClickUntilMs > 0) {
+      const active = performance.now() <= wakeClickUntilMs;
+      wakeClickUntilMs = 0;
+      if (active) return true;
+    }
+    if (zenActive || driftActive) {
+      if (zenActive && performance.now() < manualLockUntilMs) {
+        return true;
+      }
+      exitZen();
+      if (enabled && delaySec > 0) {
+        armTimer();
+      }
+      return true;
+    }
+    return false;
+  }
+
   function handleActivity(ev) {
     if (isZenShortcutEvent(ev)) {
       return;
@@ -491,7 +513,19 @@ export function createZenController({ isBlocked }) {
     if (zenActive && performance.now() < manualLockUntilMs) {
       return;
     }
-    exitZen();
+    const wasZenOrDrift = zenActive || driftActive;
+    const isPressEvent = Boolean(
+      ev && (ev.type === 'touchstart' || ev.type === 'pointerdown' || ev.type === 'mousedown'),
+    );
+    if (wasZenOrDrift) {
+      exitZen();
+      if (isPressEvent) {
+        wakeClickUntilMs = performance.now() + WAKE_CLICK_TTL_MS;
+      }
+    } else {
+      clearPhase2Timer();
+      cancelDriftFrames();
+    }
     if (enabled && delaySec > 0) {
       armTimer();
     }
@@ -530,6 +564,7 @@ export function createZenController({ isBlocked }) {
       }
     },
     wake: handleActivity,
+    consumeWakeClick,
     toggleNow,
     exitZen,
     isActive: () => zenActive,
