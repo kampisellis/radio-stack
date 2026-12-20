@@ -324,6 +324,27 @@
   color: var(--theme-color);
 }
 
+.setting-range-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 196px;
+}
+
+#set-flow-speed {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--theme-color);
+  cursor: pointer;
+}
+
+.setting-range-val {
+  min-width: 42px;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 700;
+}
+
 .setting-note {
   margin: 8px 0 0;
   font-size: 11px;

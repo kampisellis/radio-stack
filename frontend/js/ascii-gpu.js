@@ -84,15 +84,13 @@ vec3 hsv2rgb(vec3 hsv) {
 }
 
 vec2 applyAudioUV(vec2 uv) {
-  // Expressive musical reactivity driven by kick/snare onsets and bass swells
-  float kickDrive = u_beat * 0.78 + u_bass * 0.22;
-  float swellDrive = u_react.y * (u_bass * 0.55 + u_mid * 0.45) * 0.05;
-  float zoom = 1.0 - u_react.x * kickDrive - swellDrive;
+  // Smooth, hypnotic low-end breathing driven strictly by sub-bass & kick envelopes (zero jitter)
+  float kickDrive = u_beat * 0.62 + u_bass * 0.38;
+  float swellDrive = u_react.y * u_bass * 0.036;
+  float zoom = 1.0 - clamp(u_react.x * kickDrive + swellDrive, 0.0, 0.065);
   vec2 centered = uv - 0.5;
-  float dist = length(centered);
-  float radialRipple = 1.0 - u_react.x * u_beat * 0.16 * sin(dist * 12.0);
-  vec2 p = centered * zoom * radialRipple + 0.5;
-  p.y += u_react.z * (u_bass * 0.58 + u_beat * 0.42);
+  vec2 p = centered * zoom + 0.5;
+  p.y += u_react.z * (u_bass * 0.72 + u_beat * 0.28);
   return clamp(p, vec2(0.002), vec2(0.998));
 }
 
@@ -110,7 +108,7 @@ void main() {
   vec3 srcCol = texture(u_source, srcUV).rgb;
   float lum = luma(srcCol);
 
-  // Desktop giant ASCII track title banner mask (zero cost when inactive)
+  // Embedded ASCII track title banner mask (Desktop + Mobile, zero cost when inactive)
   float tAlpha = 0.0;
   if (u_bannerAlpha > 0.005) {
     tAlpha = texture(u_banner, cellCenterUV).a * u_bannerAlpha;
@@ -119,11 +117,11 @@ void main() {
   float charIdx = 0.0;
   vec3 glyphCol = u_accent;
 
-  if (tAlpha > 0.16) {
-    float boosted = clamp(max(pow(max(lum, 0.0), 0.85), 0.52 + 0.48 * tAlpha), 0.0, 0.999);
-    float minIdx = max(1.0, floor(u_charCount * 0.45));
+  if (tAlpha > 0.14) {
+    float boosted = clamp(max(pow(max(lum, 0.0), 0.85), 0.58 + 0.42 * tAlpha), 0.0, 0.999);
+    float minIdx = max(1.0, floor(u_charCount * 0.52));
     charIdx = clamp(floor(boosted * u_charCount), minIdx, u_charCount - 1.0);
-    glyphCol = mix(u_accent, srcCol, 0.22) * 0.96;
+    glyphCol = mix(u_accent, srcCol, 0.18) * 0.96;
   } else {
     float val = 0.0;
     if (u_contours > 0.5) {
@@ -137,10 +135,10 @@ void main() {
       float invSpan = 1.0 / max(0.35, 1.0 - u_blackFloor);
       float floored = max(0.0, (lum - u_blackFloor) * invSpan);
       if (floored > 0.001) {
-        // Dynamic glyph density pulse strictly on lit pixels (pure black background untouched)
-        float beatDensity = 1.0 + u_beat * u_beatBoost + u_energy * 0.14;
+        // Gentle, bounded bass-driven density breathing (never flashes/strobes)
+        float beatDensity = 1.0 + min(0.20, u_beat * u_beatBoost + u_bass * 0.08);
         float lifted = pow(floored, u_gamma) * u_contrast * beatDensity;
-        val = (lifted / (1.0 + u_highlightKnee * lifted)) * (1.0 + u_highlightKnee * 0.45);
+        val = (lifted / (1.0 + u_highlightKnee * lifted)) * (1.0 + u_highlightKnee * 0.42);
         val = clamp(val, 0.0, 0.999);
       }
     }
@@ -174,17 +172,14 @@ void main() {
       outS = clamp(mix(srcHsv.y, max(srcHsv.y, targetHsv.y * 0.84), themeWeight * 0.55), 0.14, 1.0);
     }
 
-    // Depth-preserving luminosity with vivid beat punch (strictly bounded against whiteouts)
-    float highSparkle = smoothstep(0.62, 0.98, val) * u_high * u_sparkle;
-    float swellLift = u_react.y * (u_bass * 0.55 + u_mid * 0.45) * 0.22;
-    float calmBreath = u_react.w * (u_bass * 0.68 + u_energy * 0.32);
-    float beatLift = u_beat * (0.28 + u_beatBoost * 0.36) + u_energy * 0.10 + swellLift + calmBreath;
-    float baseV = mix(pow(val, 0.82), srcHsv.z, 0.42);
-    float outV = clamp(baseV * (0.82 + beatLift) + highSparkle * 0.26, 0.10, 1.0);
+    // Hypnotic low-end luminance lift with strict ceiling (zero high-freq sparkle or whiteout flashes)
+    float swellLift = u_react.y * u_bass * 0.14;
+    float calmBreath = u_react.w * (u_bass * 0.78 + u_energy * 0.22);
+    float beatLift = min(0.24, u_beat * (0.12 + u_beatBoost * 0.20) + u_bass * 0.06 + swellLift + calmBreath);
+    float baseV = mix(pow(val, 0.84), srcHsv.z, 0.40);
+    float outV = clamp(baseV * (0.80 + beatLift), 0.10, 0.92);
 
     glyphCol = hsv2rgb(vec3(outH, outS, outV));
-    float whitePop = min(0.34, highSparkle * 0.28 + smoothstep(0.72, 0.98, val) * u_beat * 0.22);
-    glyphCol = mix(glyphCol, vec3(1.0), whitePop);
   }
 
   // Sample pre-rendered monospace glyph atlas

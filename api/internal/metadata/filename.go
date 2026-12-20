@@ -213,19 +213,19 @@ type stationDJProfile struct {
 func getStationDJProfile(slug string) stationDJProfile {
 	switch strings.ToLower(strings.TrimSpace(slug)) {
 	case "pulse":
-		return stationDJProfile{defaultCross: 9.5, minCross: 5.0, maxCross: 12.0, fadeInRatio: 0.72, fadeOutRatio: 0.88}
+		return stationDJProfile{defaultCross: 9.5, minCross: 6.5, maxCross: 12.0, fadeInRatio: 0.42, fadeOutRatio: 0.92}
 	case "nocturne":
-		return stationDJProfile{defaultCross: 9.0, minCross: 5.0, maxCross: 11.0, fadeInRatio: 0.75, fadeOutRatio: 0.90}
+		return stationDJProfile{defaultCross: 9.0, minCross: 6.0, maxCross: 11.5, fadeInRatio: 0.44, fadeOutRatio: 0.94}
 	case "groove":
-		return stationDJProfile{defaultCross: 7.5, minCross: 4.0, maxCross: 9.5, fadeInRatio: 0.65, fadeOutRatio: 0.85}
+		return stationDJProfile{defaultCross: 8.0, minCross: 5.5, maxCross: 10.5, fadeInRatio: 0.40, fadeOutRatio: 0.90}
 	case "fuzz":
-		return stationDJProfile{defaultCross: 7.0, minCross: 3.5, maxCross: 8.5, fadeInRatio: 0.62, fadeOutRatio: 0.85}
+		return stationDJProfile{defaultCross: 7.5, minCross: 5.0, maxCross: 9.5, fadeInRatio: 0.38, fadeOutRatio: 0.90}
 	case "asphalt":
-		return stationDJProfile{defaultCross: 6.5, minCross: 3.0, maxCross: 8.0, fadeInRatio: 0.58, fadeOutRatio: 0.82}
+		return stationDJProfile{defaultCross: 7.0, minCross: 4.5, maxCross: 9.0, fadeInRatio: 0.36, fadeOutRatio: 0.88}
 	case "riot":
-		return stationDJProfile{defaultCross: 5.5, minCross: 2.5, maxCross: 7.0, fadeInRatio: 0.52, fadeOutRatio: 0.78}
+		return stationDJProfile{defaultCross: 6.0, minCross: 4.0, maxCross: 8.0, fadeInRatio: 0.34, fadeOutRatio: 0.86}
 	default:
-		return stationDJProfile{defaultCross: 7.0, minCross: 3.5, maxCross: 9.0, fadeInRatio: 0.65, fadeOutRatio: 0.85}
+		return stationDJProfile{defaultCross: 7.5, minCross: 5.0, maxCross: 10.0, fadeInRatio: 0.38, fadeOutRatio: 0.90}
 	}
 }
 
@@ -244,7 +244,7 @@ func ComputeDJAnnotations(stationSlug string, durationSec float64, cueIn, cueOut
 	effEnd := durationSec
 
 	if durationSec > 10.0 {
-		if cueIn != nil && *cueIn >= 0.25 && *cueIn < durationSec*0.20 {
+		if cueIn != nil && *cueIn >= 0.20 && *cueIn < durationSec*0.20 {
 			v := round2(*cueIn)
 			effStart = v
 			out.CueInSec = &v
@@ -262,11 +262,11 @@ func ComputeDJAnnotations(stationSlug string, durationSec float64, cueIn, cueOut
 	}
 	out.EffectiveDuration = round2(effDur)
 
-	// Determine target musical crossfade duration from detected outro/intro envelopes.
+	// Start from the station's full DJ default overlap (never shrink below defaultCross
+	// just because a track has a short outro; only expand smoothly for long natural outros).
 	targetCross := prof.defaultCross
-	if outroSec != nil && *outroSec > 0 {
-		// Bias toward the natural outro tail so the incoming track blooms across it seamlessly.
-		targetCross = clampFloat(*outroSec*1.15, prof.minCross, prof.maxCross)
+	if outroSec != nil && *outroSec > prof.defaultCross {
+		targetCross = clampFloat(*outroSec*1.08, prof.defaultCross, prof.maxCross)
 	}
 
 	// Short-track protection: never exceed 25% of effective playable duration so Liquidsoap
@@ -285,18 +285,21 @@ func ComputeDJAnnotations(stationSlug string, durationSec float64, cueIn, cueOut
 	}
 
 	targetCross = round2(clampFloat(targetCross, 0.5, prof.maxCross))
+
+	// Asymmetric DJ-style equal-power curves: bring the incoming track up audibly in the
+	// first ~35-44% of the overlap while the outgoing track fades smoothly across ~86-95%,
+	// guaranteeing zero silence gap and zero mid-transition volume dip.
 	fadeIn := targetCross * prof.fadeInRatio
 	if introSec != nil && *introSec > 0.5 {
-		// Respect tracks with punchy/immediate intros vs long ambient intros.
-		fadeIn = clampFloat(*introSec*0.85, targetCross*0.35, targetCross*0.92)
+		fadeIn = clampFloat(*introSec*0.65, targetCross*0.28, targetCross*0.52)
 	}
 	fadeOut := targetCross * prof.fadeOutRatio
-	if outroSec != nil && *outroSec > 0.5 {
-		fadeOut = clampFloat(*outroSec*0.95, targetCross*0.55, targetCross*0.98)
+	if outroSec != nil && *outroSec > targetCross*0.75 {
+		fadeOut = clampFloat(*outroSec*0.95, targetCross*0.80, targetCross*0.98)
 	}
 
 	out.CrossDurationSec = targetCross
-	out.FadeInSec = round2(clampFloat(fadeIn, 0.4, targetCross))
+	out.FadeInSec = round2(clampFloat(fadeIn, 0.4, targetCross*0.65))
 	out.FadeOutSec = round2(clampFloat(fadeOut, 0.4, targetCross))
 	return out
 }

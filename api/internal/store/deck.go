@@ -104,7 +104,7 @@ func (s *Store) SyncStationTracks(ctx context.Context, stationSlug string, scann
 				SET abs_path = ?, file_size = ?, mod_time = ?, artist = ?, title = ?, album = ?,
 				    duration_sec = 0, cover_hash = '', track_gain_db = NULL,
 				    cue_in_sec = NULL, cue_out_sec = NULL, intro_sec = NULL, outro_sec = NULL,
-				    energy = NULL, bpm = NULL, camelot_key = '', updated_at = ?
+				    energy = NULL, bpm = NULL, camelot_key = '', analysis_version = 0, updated_at = ?
 				WHERE id = ?`,
 				in.AbsPath, in.FileSize, in.ModTime, in.Artist, in.Title, in.Album, now, cur.ID); err != nil {
 				return result, err
@@ -125,6 +125,7 @@ func (s *Store) SyncStationTracks(ctx context.Context, stationSlug string, scann
 			cur.Energy = nil
 			cur.BPM = nil
 			cur.CamelotKey = ""
+			cur.AnalysisVersion = 0
 			result.Updated = append(result.Updated, cur)
 		}
 	}
@@ -612,7 +613,7 @@ func loadDeckEntriesTx(ctx context.Context, tx *sql.Tx, stationSlug string) ([]d
 			&pos,
 			&t.ID, &t.StationSlug, &t.RelPath, &t.AbsPath, &t.FileSize, &t.ModTime,
 			&t.Artist, &t.Title, &t.Album, &t.DurationSec, &t.CoverHash, &gain,
-			&cueIn, &cueOut, &intro, &outro, &energy, &bpm, &t.CamelotKey, &t.LastPlayedAt,
+			&cueIn, &cueOut, &intro, &outro, &energy, &bpm, &t.CamelotKey, &t.AnalysisVersion, &t.LastPlayedAt,
 		); err != nil {
 			return nil, err
 		}

@@ -90,6 +90,15 @@
     <button type="button" id="about-toggle" class="top-action-btn">[ ABOUT ]</button>
   </header>
 
+  <!-- Discreet PWA Install Announcement Banner (shown after splash only when installable/iOS & not dismissed) -->
+  <div id="install-banner" role="region" aria-label="Install app" hidden>
+    <span id="install-banner-text" class="install-banner-text">INSTALL RADIO MUEGA APP</span>
+    <div class="install-banner-actions">
+      <button type="button" id="install-banner-btn" class="install-banner-btn" hidden>[ INSTALL ]</button>
+      <button type="button" id="install-banner-close" class="install-banner-close" title="Dismiss" aria-label="Dismiss install banner">[ &times; ]</button>
+    </div>
+  </div>
+
   <!-- Hidden-by-default Party Mode [ SYNC ] calibration & local [ BEEP ] panel -->
   <aside id="party-sync-panel" role="dialog" aria-label="Party sync calibration" hidden>
     <div class="party-sync-head">
@@ -415,6 +424,13 @@
                 </select>
               </label>
               <label class="setting-row">
+                <span class="setting-name">flow_speed :</span>
+                <span class="setting-range-wrap">
+                  <input type="range" id="set-flow-speed" min="0.4" max="1.8" step="0.05" value="1.0" aria-label="Visual animation flow speed" />
+                  <span id="set-flow-speed-val" class="setting-range-val">1.00x</span>
+                </span>
+              </label>
+              <label class="setting-row">
                 <span class="setting-name">ascii_contours</span>
                 <input type="checkbox" id="set-edges" class="retro-checkbox" />
                 <span class="retro-toggle-label" data-on="[ ON ]" data-off="[ OFF ]"></span>
@@ -430,8 +446,8 @@
               </label>
               <p class="setting-note">
                 In <strong>auto</strong> mode each station runs its own curated exclusive Butterchurn WASM deck (28 presets per
-                station, smooth monotonic transitions, 24–30 FPS flow cap) filtered through a GPU WebGL2 glyph-atlas ASCII
-                shader. Disabling visualizer detaches Web Audio.
+                station) filtered through a sharp GPU WebGL2 glyph-atlas ASCII shader. <strong>flow_speed</strong> scales
+                animation motion independently while keeping smooth 30+ FPS rendering. Disabling visualizer detaches Web Audio.
               </p>
             </div>
 

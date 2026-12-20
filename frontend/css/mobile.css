@@ -175,12 +175,29 @@
     max-width: calc(100vw - 116px);
   }
 
-  /* Keep status/reconnect banner cleanly above cover & listeners bar and below center track title */
+  /* Keep status/reconnect & PWA install banners cleanly above cover/listeners and below center ASCII title */
   #pause-message {
     bottom: calc(var(--trackbar-h) + 106px);
     max-width: calc(100vw - 24px);
     padding: 7px 12px;
     font-size: 11px;
+  }
+
+  #install-banner {
+    top: auto;
+    bottom: calc(var(--trackbar-h) + 102px);
+    left: var(--edge-gap);
+    right: var(--edge-gap);
+    transform: none;
+    max-width: none;
+    justify-content: space-between;
+    padding: 6px 8px;
+    font-size: 10px;
+  }
+
+  .install-banner-text {
+    white-space: normal;
+    line-height: 1.3;
   }
 
   #title-card {

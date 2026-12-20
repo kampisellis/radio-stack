@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	MaxHistoryPerStation = 100
-	MaxChatMessages      = 200
-	MaxHearts            = 200
+	MaxHistoryPerStation   = 100
+	MaxChatMessages        = 200
+	MaxHearts              = 200
+	CurrentAnalysisVersion = 2
 )
 
 var (
@@ -47,20 +48,22 @@ type Track struct {
 	IntroSec     *float64 `json:"intro_sec,omitempty"`
 	OutroSec     *float64 `json:"outro_sec,omitempty"`
 	Energy       *float64 `json:"energy,omitempty"`
-	BPM          *float64 `json:"bpm,omitempty"`
-	CamelotKey   string   `json:"camelot_key,omitempty"`
-	LastPlayedAt int64    `json:"last_played_at,omitempty"`
+	BPM             *float64 `json:"bpm,omitempty"`
+	CamelotKey      string   `json:"camelot_key,omitempty"`
+	AnalysisVersion int      `json:"analysis_version,omitempty"`
+	LastPlayedAt    int64    `json:"last_played_at,omitempty"`
 }
 
 // TrackAnalysis carries single-pass Smart Auto-DJ acoustic metrics persisted on a track.
 type TrackAnalysis struct {
-	CueInSec   *float64
-	CueOutSec  *float64
-	IntroSec   *float64
-	OutroSec   *float64
-	Energy     *float64
-	BPM        *float64
-	CamelotKey string
+	CueInSec        *float64
+	CueOutSec       *float64
+	IntroSec        *float64
+	OutroSec        *float64
+	Energy          *float64
+	BPM             *float64
+	CamelotKey      string
+	AnalysisVersion int
 }
 
 // NowPlaying represents the active track on a station.
@@ -246,6 +249,7 @@ CREATE TABLE IF NOT EXISTS tracks (
 	energy REAL,
 	bpm REAL,
 	camelot_key TEXT NOT NULL DEFAULT '',
+	analysis_version INTEGER NOT NULL DEFAULT 0,
 	last_played_at INTEGER NOT NULL DEFAULT 0,
 	updated_at INTEGER NOT NULL,
 	UNIQUE(station_slug, rel_path)
@@ -346,6 +350,7 @@ CREATE TABLE IF NOT EXISTS banned_ips (
 		{"energy", `ALTER TABLE tracks ADD COLUMN energy REAL;`},
 		{"bpm", `ALTER TABLE tracks ADD COLUMN bpm REAL;`},
 		{"camelot_key", `ALTER TABLE tracks ADD COLUMN camelot_key TEXT NOT NULL DEFAULT '';`},
+		{"analysis_version", `ALTER TABLE tracks ADD COLUMN analysis_version INTEGER NOT NULL DEFAULT 0;`},
 		{"last_played_at", `ALTER TABLE tracks ADD COLUMN last_played_at INTEGER NOT NULL DEFAULT 0;`},
 	}
 	for _, col := range backfillCols {
@@ -366,11 +371,11 @@ CREATE TABLE IF NOT EXISTS banned_ips (
 
 const trackSelectCols = `id, station_slug, rel_path, abs_path, file_size, mod_time,
 	artist, title, album, duration_sec, cover_hash, track_gain_db,
-	cue_in_sec, cue_out_sec, intro_sec, outro_sec, energy, bpm, camelot_key, last_played_at`
+	cue_in_sec, cue_out_sec, intro_sec, outro_sec, energy, bpm, camelot_key, analysis_version, last_played_at`
 
 const trackSelectColsPrefixed = `t.id, t.station_slug, t.rel_path, t.abs_path, t.file_size, t.mod_time,
 	t.artist, t.title, t.album, t.duration_sec, t.cover_hash, t.track_gain_db,
-	t.cue_in_sec, t.cue_out_sec, t.intro_sec, t.outro_sec, t.energy, t.bpm, t.camelot_key, t.last_played_at`
+	t.cue_in_sec, t.cue_out_sec, t.intro_sec, t.outro_sec, t.energy, t.bpm, t.camelot_key, t.analysis_version, t.last_played_at`
 
 func nullFloatPtr(n sql.NullFloat64) *float64 {
 	if !n.Valid {
@@ -386,7 +391,7 @@ func scanTrack(scanner interface{ Scan(dest ...any) error }) (Track, error) {
 	err := scanner.Scan(
 		&t.ID, &t.StationSlug, &t.RelPath, &t.AbsPath, &t.FileSize, &t.ModTime,
 		&t.Artist, &t.Title, &t.Album, &t.DurationSec, &t.CoverHash, &gain,
-		&cueIn, &cueOut, &intro, &outro, &energy, &bpm, &t.CamelotKey, &t.LastPlayedAt,
+		&cueIn, &cueOut, &intro, &outro, &energy, &bpm, &t.CamelotKey, &t.AnalysisVersion, &t.LastPlayedAt,
 	)
 	if err != nil {
 		return Track{}, err
@@ -459,14 +464,15 @@ func (s *Store) UpdateTrackEnrichmentWithAnalysis(ctx context.Context, trackID i
 
 	var curArtist, curTitle, curAlbum, curCover, curCamelot string
 	var curDur float64
+	var curAnalysisVer int
 	var curGain, curCueIn, curCueOut, curIntro, curOutro, curEnergy, curBPM sql.NullFloat64
 	var stationSlug string
 	err = tx.QueryRowContext(ctx, `
 		SELECT station_slug, artist, title, album, duration_sec, cover_hash, track_gain_db,
-		       cue_in_sec, cue_out_sec, intro_sec, outro_sec, energy, bpm, camelot_key
+		       cue_in_sec, cue_out_sec, intro_sec, outro_sec, energy, bpm, camelot_key, analysis_version
 		FROM tracks WHERE id = ?`, trackID).Scan(
 		&stationSlug, &curArtist, &curTitle, &curAlbum, &curDur, &curCover, &curGain,
-		&curCueIn, &curCueOut, &curIntro, &curOutro, &curEnergy, &curBPM, &curCamelot,
+		&curCueIn, &curCueOut, &curIntro, &curOutro, &curEnergy, &curBPM, &curCamelot, &curAnalysisVer,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -515,17 +521,20 @@ func (s *Store) UpdateTrackEnrichmentWithAnalysis(ctx context.Context, trackID i
 		if strings.TrimSpace(analysis.CamelotKey) != "" {
 			curCamelot = strings.TrimSpace(analysis.CamelotKey)
 		}
+		if analysis.AnalysisVersion > curAnalysisVer {
+			curAnalysisVer = analysis.AnalysisVersion
+		}
 	}
 
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE tracks
 		SET artist = ?, title = ?, album = ?, duration_sec = ?, cover_hash = ?, track_gain_db = ?,
 		    cue_in_sec = ?, cue_out_sec = ?, intro_sec = ?, outro_sec = ?, energy = ?, bpm = ?, camelot_key = ?,
-		    updated_at = ?
+		    analysis_version = ?, updated_at = ?
 		WHERE id = ?`,
 		curArtist, curTitle, curAlbum, curDur, curCover, curGain,
 		curCueIn, curCueOut, curIntro, curOutro, curEnergy, curBPM, curCamelot,
-		s.nowUTC().Unix(), trackID); err != nil {
+		curAnalysisVer, s.nowUTC().Unix(), trackID); err != nil {
 		return err
 	}
 
@@ -547,17 +556,17 @@ func (s *Store) UpdateTrackEnrichmentWithAnalysis(ctx context.Context, trackID i
 }
 
 // ListUnanalyzedTracks returns up to limit tracks for a station that still need
-// acoustic analysis (cue_in_sec / track_gain_db / duration_sec) for safe background backfill.
+// current-version acoustic analysis (per-frame ebur128 cue-in/cue-out/intro/outro) for safe background backfill.
 func (s *Store) ListUnanalyzedTracks(ctx context.Context, stationSlug string, limit int) ([]Track, error) {
 	if limit <= 0 {
-		limit = 32
+		limit = 120
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT `+trackSelectCols+`
 		FROM tracks
-		WHERE station_slug = ? AND (cue_in_sec IS NULL OR track_gain_db IS NULL OR duration_sec <= 0)
+		WHERE station_slug = ? AND (analysis_version < ? OR cue_out_sec IS NULL OR track_gain_db IS NULL OR duration_sec <= 0)
 		ORDER BY id ASC
-		LIMIT ?`, stationSlug, limit)
+		LIMIT ?`, stationSlug, CurrentAnalysisVersion, limit)
 	if err != nil {
 		return nil, err
 	}

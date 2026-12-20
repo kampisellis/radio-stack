@@ -383,19 +383,67 @@ func TestParseEbur128VerboseAnalysis(t *testing.T) {
 		t.Fatalf("expected gain -3.8 dB, got %.2f", an.TrackGainDB)
 	}
 	if an.CueInSec < 1.2 || an.CueInSec > 1.5 {
-		t.Fatalf("expected cue_in near 1.35s, got %.2f", an.CueInSec)
+		t.Fatalf("expected cue_in near 1.38s, got %.2f", an.CueInSec)
 	}
-	if an.CueOutSec < 177.5 || an.CueOutSec > 178.0 {
-		t.Fatalf("expected cue_out near 177.75s, got %.2f", an.CueOutSec)
+	// With tighter outThresh (lufs-14 = -28.2 LUFS), -33.0 tail is trimmed cleanly at 175.20s.
+	if an.CueOutSec < 175.0 || an.CueOutSec > 175.5 {
+		t.Fatalf("expected cue_out near 175.20s, got %.2f", an.CueOutSec)
 	}
 	if an.IntroSec < 2.0 || an.IntroSec > 3.5 {
-		t.Fatalf("expected intro ~2.65s, got %.2f", an.IntroSec)
+		t.Fatalf("expected intro ~2.62s, got %.2f", an.IntroSec)
 	}
-	if an.OutroSec < 4.0 || an.OutroSec > 6.0 {
-		t.Fatalf("expected outro ~4.75s, got %.2f", an.OutroSec)
+	if an.OutroSec < 2.0 || an.OutroSec > 3.5 {
+		t.Fatalf("expected outro ~2.20s, got %.2f", an.OutroSec)
+	}
+	if an.FramesParsed != 8 {
+		t.Fatalf("expected 8 parsed frames, got %d", an.FramesParsed)
 	}
 	if an.Energy < 0.65 || an.Energy > 0.90 {
 		t.Fatalf("expected high energy for -14.2 LUFS track, got %.3f", an.Energy)
+	}
+}
+
+func TestAnalyzeAudioRealFFmpegSilenceTrim(t *testing.T) {
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not found in PATH")
+	}
+	tmp := t.TempDir()
+	radioDir := filepath.Join(tmp, "Radio")
+	stationDir := filepath.Join(radioDir, "groove")
+	if err := os.MkdirAll(stationDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wavPath := filepath.Join(stationDir, "silence_padded.wav")
+	// 1.5s leading silence + 8.0s 220Hz tone + 3.0s trailing silence = 12.5s total
+	cmd := exec.Command(
+		ffmpegPath, "-nostdin", "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo:d=1.5",
+		"-f", "lavfi", "-i", "sine=frequency=220:duration=8.0",
+		"-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo:d=3.0",
+		"-filter_complex", "[1:a]aformat=sample_rates=44100:channel_layouts=stereo[mid];[0:a][mid][2:a]concat=n=3:v=0:a=1[out]",
+		"-map", "[out]", wavPath,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg generate wav failed: %v (%s)", err, string(out))
+	}
+
+	ext, err := New(Options{RadioDir: radioDir, FFmpegPath: ffmpegPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	an, err := ext.AnalyzeAudio(context.Background(), wavPath, 12.5)
+	if err != nil {
+		t.Fatalf("AnalyzeAudio failed: %v", err)
+	}
+	if an.FramesParsed < 80 {
+		t.Fatalf("expected >=80 parsed ebur128 frames (regression check for framelog=info), got %d", an.FramesParsed)
+	}
+	if an.CueInSec < 1.1 || an.CueInSec > 2.0 {
+		t.Fatalf("expected CueInSec trimming ~1.5s leading silence, got %.2f", an.CueInSec)
+	}
+	if an.CueOutSec < 9.2 || an.CueOutSec > 10.2 {
+		t.Fatalf("expected CueOutSec trimming ~3.0s trailing silence near 9.5s, got %.2f", an.CueOutSec)
 	}
 }
 

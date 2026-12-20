@@ -198,58 +198,81 @@ func (s *Scanner) ScanStation(ctx context.Context, stationSlug string) error {
 	}
 
 	// Enqueue background cover + duration + acoustic Auto-DJ extraction for newly added/updated tracks,
-	// plus a bounded backfill batch for pre-existing library tracks missing acoustic analysis.
+	// plus a bounded backfill batch for pre-existing library tracks missing v2 acoustic analysis.
 	if s.extractor != nil {
-		enqueue := func(tracks []store.Track) {
-			for _, tr := range tracks {
-				trackCopy := tr
-				s.extractor.Enqueue(extractor.Job{
-					Track: trackCopy,
-					OnSuccess: func(res extractor.Result) {
-						fallback := metadata.FromPath(trackCopy.RelPath)
-						merged := metadata.Merge(metadata.TrackMeta{
-							Artist: res.Artist,
-							Title:  res.Title,
-							Album:  res.Album,
-						}, fallback)
-						var analysis *store.TrackAnalysis
-						if res.CueInSec != nil || res.CueOutSec != nil || res.Energy != nil || res.BPM != nil || res.CamelotKey != "" {
-							analysis = &store.TrackAnalysis{
-								CueInSec:   res.CueInSec,
-								CueOutSec:  res.CueOutSec,
-								IntroSec:   res.IntroSec,
-								OutroSec:   res.OutroSec,
-								Energy:     res.Energy,
-								BPM:        res.BPM,
-								CamelotKey: res.CamelotKey,
-							}
-						}
-						_ = s.store.UpdateTrackEnrichmentWithAnalysis(
-							context.Background(),
-							res.TrackID,
-							merged.Artist,
-							merged.Title,
-							merged.Album,
-							res.DurationSec,
-							res.CoverHash,
-							res.TrackGainDB,
-							analysis,
-						)
-					},
-				})
-			}
-		}
-		enqueue(syncRes.Added)
-		enqueue(syncRes.Updated)
-
-		// Safe bounded background backfill (up to 32 tracks/station per scan cycle)
-		// so existing libraries populate cue-in/cue-out/energy/BPM without CPU spikes.
-		if backfill, err := s.store.ListUnanalyzedTracks(ctx, stationSlug, 32); err == nil && len(backfill) > 0 {
-			enqueue(backfill)
-		}
+		s.enqueueTracks(syncRes.Added)
+		s.enqueueTracks(syncRes.Updated)
+		s.enqueueBackfillForStation(ctx, stationSlug, 120)
 	}
 
 	return nil
+}
+
+func (s *Scanner) enqueueTracks(tracks []store.Track) {
+	if s.extractor == nil || len(tracks) == 0 {
+		return
+	}
+	for _, tr := range tracks {
+		trackCopy := tr
+		s.extractor.Enqueue(extractor.Job{
+			Track: trackCopy,
+			OnSuccess: func(res extractor.Result) {
+				fallback := metadata.FromPath(trackCopy.RelPath)
+				merged := metadata.Merge(metadata.TrackMeta{
+					Artist: res.Artist,
+					Title:  res.Title,
+					Album:  res.Album,
+				}, fallback)
+				var analysis *store.TrackAnalysis
+				if res.CueInSec != nil || res.CueOutSec != nil || res.Energy != nil || res.BPM != nil || res.CamelotKey != "" || res.AnalysisVersion > 0 {
+					analysis = &store.TrackAnalysis{
+						CueInSec:        res.CueInSec,
+						CueOutSec:       res.CueOutSec,
+						IntroSec:        res.IntroSec,
+						OutroSec:        res.OutroSec,
+						Energy:          res.Energy,
+						BPM:             res.BPM,
+						CamelotKey:      res.CamelotKey,
+						AnalysisVersion: res.AnalysisVersion,
+					}
+				}
+				_ = s.store.UpdateTrackEnrichmentWithAnalysis(
+					context.Background(),
+					res.TrackID,
+					merged.Artist,
+					merged.Title,
+					merged.Album,
+					res.DurationSec,
+					res.CoverHash,
+					res.TrackGainDB,
+					analysis,
+				)
+			},
+		})
+	}
+}
+
+func (s *Scanner) enqueueBackfillForStation(ctx context.Context, stationSlug string, limit int) int {
+	if s.extractor == nil {
+		return 0
+	}
+	backfill, err := s.store.ListUnanalyzedTracks(ctx, stationSlug, limit)
+	if err != nil || len(backfill) == 0 {
+		return 0
+	}
+	s.enqueueTracks(backfill)
+	return len(backfill)
+}
+
+func (s *Scanner) enqueueBackfillAll(ctx context.Context, perStation int) int {
+	total := 0
+	for _, st := range s.stations {
+		if ctx.Err() != nil {
+			return total
+		}
+		total += s.enqueueBackfillForStation(ctx, st.Slug, perStation)
+	}
+	return total
 }
 
 func (s *Scanner) isFileStable(absPath string, size int64, modTime, now time.Time) bool {
@@ -284,6 +307,8 @@ func (s *Scanner) isFileStable(absPath string, size int64, modTime, now time.Tim
 }
 
 // RunPeriodic starts the periodic background scanner loop until ctx is canceled.
+// While unanalyzed tracks remain, a polite 45s backfill tick keeps the bounded 2-worker
+// extractor queue fed until 100% of the library is analyzed, then drops to zero idle work.
 func (s *Scanner) RunPeriodic(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = 2 * time.Minute
@@ -292,12 +317,18 @@ func (s *Scanner) RunPeriodic(ctx context.Context, interval time.Duration) {
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+
+	backfillTicker := time.NewTicker(45 * time.Second)
+	defer backfillTicker.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			_ = s.ScanAll(ctx)
+		case <-backfillTicker.C:
+			_ = s.enqueueBackfillAll(ctx, 64)
 		}
 	}
 }

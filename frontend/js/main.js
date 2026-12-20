@@ -1,7 +1,7 @@
 /* main.js — application entrypoint wiring state, SSE, audio, Party [SYNC]/[BEEP], Sleep Timer,
  * Keyboard Shortcuts, PWA SW/Install, Butterchurn WASM + GPU ASCII visualizer, Zen Mode, Dev Menu & UI */
 
-import { getSettings, subscribeSettings, isTouchDevice } from './settings.js';
+import { getSettings, subscribeSettings, isTouchDevice, isIOSSafari } from './settings.js';
 import {
   state,
   fetchState,
@@ -38,6 +38,13 @@ const currentChannelName = document.getElementById('current-channel-name');
 const channelDropdown = document.getElementById('channel-dropdown');
 const tutorialTooltip = document.getElementById('tutorial-tooltip');
 const partyToggleBtn = document.getElementById('party-toggle');
+
+// Discreet PWA install announcement banner
+const installBanner = document.getElementById('install-banner');
+const installBannerText = document.getElementById('install-banner-text');
+const installBannerBtn = document.getElementById('install-banner-btn');
+const installBannerClose = document.getElementById('install-banner-close');
+const INSTALL_BANNER_DISMISSED_KEY = 'radio_install_banner_dismissed_v1';
 
 // Hidden-by-default Party [ SYNC ] menu elements
 const partySyncToggleBtn = document.getElementById('party-sync-toggle');
@@ -315,6 +322,7 @@ if (partyToggleBtn) {
       }
       panels.scrollChatToBottom();
       panels.scrollHistoryToTop();
+      updateInstallBannerVisibility();
     }
     if (party.isActive()) {
       exitPartyMode({ resumeNormal: true });
@@ -501,18 +509,7 @@ const aboutModal = initAboutModal({
     }
   },
   onSleepTimerChange: (mins) => setSleepTimerMinutes(mins),
-  onInstallApp: async () => {
-    if (!deferredInstallPrompt) return;
-    const promptEvt = deferredInstallPrompt;
-    deferredInstallPrompt = null;
-    aboutModal.setInstallAvailable(false);
-    try {
-      await promptEvt.prompt();
-      await promptEvt.userChoice;
-    } catch (_) {
-      // Ignore user cancellation
-    }
-  },
+  onInstallApp: () => triggerAppInstall(),
 });
 
 devMenu = initDevMenu({
@@ -551,7 +548,7 @@ subscribeSettings((next) => {
   trackbar.updateProgress();
 });
 
-// --- Chrome PWA Service Worker & beforeinstallprompt ---
+// --- Chrome PWA Service Worker, beforeinstallprompt & Discreet Install Announcement ---
 
 function isStandaloneDisplayMode() {
   return (
@@ -560,16 +557,87 @@ function isStandaloneDisplayMode() {
   );
 }
 
+function isInstallBannerDismissed() {
+  try {
+    return window.localStorage.getItem(INSTALL_BANNER_DISMISSED_KEY) === '1';
+  } catch (_) {
+    return false;
+  }
+}
+
+function dismissInstallBanner() {
+  try {
+    window.localStorage.setItem(INSTALL_BANNER_DISMISSED_KEY, '1');
+  } catch (_) {
+    // Ignore storage privacy errors
+  }
+  if (installBanner) installBanner.hidden = true;
+}
+
+function updateInstallBannerVisibility() {
+  if (!installBanner) return;
+  if (!splashDismissed || isStandaloneDisplayMode() || isInstallBannerDismissed()) {
+    installBanner.hidden = true;
+    return;
+  }
+  if (deferredInstallPrompt) {
+    if (installBannerText) installBannerText.textContent = 'INSTALL RADIO MUEGA APP';
+    if (installBannerBtn) installBannerBtn.hidden = false;
+    installBanner.hidden = false;
+    return;
+  }
+  if (isIOSSafari()) {
+    if (installBannerText) installBannerText.textContent = 'ADD TO HOME SCREEN: SHARE \u2192 ADD TO HOME SCREEN';
+    if (installBannerBtn) installBannerBtn.hidden = true;
+    installBanner.hidden = false;
+    return;
+  }
+  installBanner.hidden = true;
+}
+
+async function triggerAppInstall() {
+  if (!deferredInstallPrompt) return;
+  const promptEvt = deferredInstallPrompt;
+  deferredInstallPrompt = null;
+  aboutModal.setInstallAvailable(false);
+  if (installBanner) installBanner.hidden = true;
+  try {
+    await promptEvt.prompt();
+    const choice = await promptEvt.userChoice;
+    if (choice && choice.outcome === 'dismissed') {
+      dismissInstallBanner();
+    }
+  } catch (_) {
+    // Ignore user cancellation
+  }
+}
+
+if (installBannerBtn) {
+  installBannerBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    triggerAppInstall();
+  });
+}
+
+if (installBannerClose) {
+  installBannerClose.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    dismissInstallBanner();
+  });
+}
+
 window.addEventListener('beforeinstallprompt', (ev) => {
   ev.preventDefault();
   if (isStandaloneDisplayMode()) return;
   deferredInstallPrompt = ev;
   aboutModal.setInstallAvailable(true);
+  updateInstallBannerVisibility();
 });
 
 window.addEventListener('appinstalled', () => {
   deferredInstallPrompt = null;
   aboutModal.setInstallAvailable(false);
+  if (installBanner) installBanner.hidden = true;
 });
 
 if ('serviceWorker' in navigator && (window.isSecureContext || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
@@ -953,6 +1021,7 @@ function unlockFromSplash() {
   zen.wake();
   panels.scrollChatToBottom();
   panels.scrollHistoryToTop();
+  updateInstallBannerVisibility();
 
   if (splashScreen) {
     splashScreen.classList.add('dismissed');

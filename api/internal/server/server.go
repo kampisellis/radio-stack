@@ -883,13 +883,20 @@ func (s *Server) handleInternalNext(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	var cueIn, cueOut, introSec, outroSec *float64
+	if track.AnalysisVersion >= store.CurrentAnalysisVersion {
+		cueIn = track.CueInSec
+		cueOut = track.CueOutSec
+		introSec = track.IntroSec
+		outroSec = track.OutroSec
+	}
 	dj := metadata.ComputeDJAnnotations(
 		track.StationSlug,
 		track.DurationSec,
-		track.CueInSec,
-		track.CueOutSec,
-		track.IntroSec,
-		track.OutroSec,
+		cueIn,
+		cueOut,
+		introSec,
+		outroSec,
 	)
 
 	annotated, err := metadata.BuildLiquidsoapAnnotateWithDJ(
@@ -1311,8 +1318,13 @@ func (s *Server) handleStaticFrontend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if rel == "sw.js" || rel == "manifest.json" {
+	switch rel {
+	case "sw.js":
 		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Service-Worker-Allowed", "/")
+	case "manifest.json":
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
 	}
 	if s.cfg.MockMode {
 		w.Header().Set("Content-Security-Policy", mockModeCSP)

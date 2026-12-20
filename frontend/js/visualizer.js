@@ -45,30 +45,31 @@ export const STATION_VISUAL_PROFILES = {
     defaultMode: 'ascii',
     hybridGlow: 0.14,
     zenGlow: 0.24,
-    asciiFontSize: 14,
-    targetFps: 30,
-    cycleMs: 14000,
-    blendSec: 1.8,
+    asciiFontSize: 12.5,
+    targetFps: 36,
+    baseFlow: 0.6,
+    cycleMs: 16000,
+    blendSec: 2.2,
     beatSyncWaitQuiet: false,
     charset: ' .,:;-~=+*#%@',
     colorMix: 0.62,
     secondaryRGB: [255, 195, 145],
     analysisGain: 0.84,
-    analysisEQ: { type: 'peaking', frequency: 1100, Q: 0.9, gain: 4.5 },
-    bandWeights: { bass: 0.48, mid: 0.42, high: 0.1 },
-    kickMix: { sub: 0.58, mid: 0.42 },
-    kickSensitivity: 1.32,
-    beatFloor: 0.024,
-    attack: 0.78,
-    release: 0.24,
-    beatRelease: 0.22,
-    contrast: 1.18,
+    analysisEQ: { type: 'lowpass', frequency: 1400, Q: 0.75, gain: 0 },
+    bandWeights: { bass: 0.76, mid: 0.2, high: 0.04 },
+    kickMix: { sub: 0.92, mid: 0.08 },
+    kickSensitivity: 1.18,
+    beatFloor: 0.032,
+    attack: 0.42,
+    release: 0.12,
+    beatRelease: 0.13,
+    contrast: 1.12,
     blackFloor: 0.055,
-    gamma: 0.9,
-    highlightKnee: 0.26,
-    react: [0.064, 0.06, 0.0, 0.0],
-    beatBoost: 0.44,
-    sparkleStrength: 0.62,
+    gamma: 0.92,
+    highlightKnee: 0.34,
+    react: [0.036, 0.08, 0.0, 0.04],
+    beatBoost: 0.2,
+    sparkleStrength: 0.0,
     presets: STATION_PRESET_POOLS.riot,
   },
   asphalt: {
@@ -76,30 +77,31 @@ export const STATION_VISUAL_PROFILES = {
     defaultMode: 'ascii',
     hybridGlow: 0.16,
     zenGlow: 0.26,
-    asciiFontSize: 14,
-    targetFps: 30,
-    cycleMs: 16000,
-    blendSec: 2.0,
+    asciiFontSize: 12.5,
+    targetFps: 36,
+    baseFlow: 0.54,
+    cycleMs: 18000,
+    blendSec: 2.5,
     beatSyncWaitQuiet: false,
     charset: ' .,:;-+=xX$#@',
     colorMix: 0.66,
     secondaryRGB: [68, 220, 255],
     analysisGain: 0.86,
-    analysisEQ: { type: 'lowshelf', frequency: 110, Q: 0.9, gain: 5.0 },
-    bandWeights: { bass: 0.58, mid: 0.28, high: 0.14 },
-    kickMix: { sub: 0.78, mid: 0.22 },
-    kickSensitivity: 1.34,
-    beatFloor: 0.024,
-    attack: 0.76,
-    release: 0.22,
-    beatRelease: 0.21,
-    contrast: 1.17,
+    analysisEQ: { type: 'lowpass', frequency: 1100, Q: 0.8, gain: 0 },
+    bandWeights: { bass: 0.84, mid: 0.14, high: 0.02 },
+    kickMix: { sub: 0.96, mid: 0.04 },
+    kickSensitivity: 1.22,
+    beatFloor: 0.03,
+    attack: 0.4,
+    release: 0.11,
+    beatRelease: 0.12,
+    contrast: 1.12,
     blackFloor: 0.055,
-    gamma: 0.9,
-    highlightKnee: 0.26,
-    react: [0.062, 0.07, 0.016, 0.0],
-    beatBoost: 0.46,
-    sparkleStrength: 0.6,
+    gamma: 0.92,
+    highlightKnee: 0.34,
+    react: [0.04, 0.1, 0.012, 0.04],
+    beatBoost: 0.22,
+    sparkleStrength: 0.0,
     presets: STATION_PRESET_POOLS.asphalt,
   },
   pulse: {
@@ -107,30 +109,31 @@ export const STATION_VISUAL_PROFILES = {
     defaultMode: 'hybrid',
     hybridGlow: 0.24,
     zenGlow: 0.4,
-    asciiFontSize: 13,
-    targetFps: 30,
-    cycleMs: 18000,
+    asciiFontSize: 12,
+    targetFps: 36,
+    baseFlow: 0.58,
+    cycleMs: 20000,
     blendSec: 3.5,
     beatSyncWaitQuiet: false,
     charset: ' .,:;-~=+*x#%@',
     colorMix: 0.72,
     secondaryRGB: [32, 224, 255],
     analysisGain: 0.88,
-    analysisEQ: { type: 'lowshelf', frequency: 125, Q: 0.85, gain: 5.0 },
-    bandWeights: { bass: 0.62, mid: 0.14, high: 0.24 },
-    kickMix: { sub: 0.84, mid: 0.16 },
-    kickSensitivity: 1.35,
-    beatFloor: 0.024,
-    attack: 0.82,
-    release: 0.26,
-    beatRelease: 0.24,
-    contrast: 1.16,
+    analysisEQ: { type: 'lowpass', frequency: 1200, Q: 0.85, gain: 0 },
+    bandWeights: { bass: 0.86, mid: 0.12, high: 0.02 },
+    kickMix: { sub: 0.96, mid: 0.04 },
+    kickSensitivity: 1.24,
+    beatFloor: 0.03,
+    attack: 0.44,
+    release: 0.13,
+    beatRelease: 0.13,
+    contrast: 1.12,
     blackFloor: 0.05,
-    gamma: 0.88,
-    highlightKnee: 0.26,
-    react: [0.068, 0.08, 0.0, 0.0],
-    beatBoost: 0.5,
-    sparkleStrength: 0.72,
+    gamma: 0.91,
+    highlightKnee: 0.34,
+    react: [0.042, 0.1, 0.0, 0.04],
+    beatBoost: 0.22,
+    sparkleStrength: 0.0,
     presets: STATION_PRESET_POOLS.pulse,
   },
   groove: {
@@ -138,30 +141,31 @@ export const STATION_VISUAL_PROFILES = {
     defaultMode: 'hybrid',
     hybridGlow: 0.2,
     zenGlow: 0.34,
-    asciiFontSize: 13.5,
-    targetFps: 26,
-    cycleMs: 20000,
+    asciiFontSize: 12,
+    targetFps: 36,
+    baseFlow: 0.48,
+    cycleMs: 22000,
     blendSec: 4.0,
     beatSyncWaitQuiet: false,
     charset: ' .,:;-~=+*#%@',
     colorMix: 0.7,
     secondaryRGB: [44, 214, 102],
     analysisGain: 0.88,
-    analysisEQ: { type: 'lowshelf', frequency: 130, Q: 0.75, gain: 5.2 },
-    bandWeights: { bass: 0.66, mid: 0.24, high: 0.1 },
-    kickMix: { sub: 0.8, mid: 0.2 },
-    kickSensitivity: 1.38,
-    beatFloor: 0.02,
-    attack: 0.52,
-    release: 0.15,
-    beatRelease: 0.14,
-    contrast: 1.14,
+    analysisEQ: { type: 'lowpass', frequency: 1000, Q: 0.8, gain: 0 },
+    bandWeights: { bass: 0.84, mid: 0.14, high: 0.02 },
+    kickMix: { sub: 0.95, mid: 0.05 },
+    kickSensitivity: 1.22,
+    beatFloor: 0.028,
+    attack: 0.36,
+    release: 0.1,
+    beatRelease: 0.11,
+    contrast: 1.11,
     blackFloor: 0.055,
-    gamma: 0.9,
-    highlightKnee: 0.26,
-    react: [0.044, 0.22, 0.022, 0.06],
-    beatBoost: 0.36,
-    sparkleStrength: 0.46,
+    gamma: 0.92,
+    highlightKnee: 0.34,
+    react: [0.032, 0.16, 0.014, 0.08],
+    beatBoost: 0.19,
+    sparkleStrength: 0.0,
     presets: STATION_PRESET_POOLS.groove,
   },
   fuzz: {
@@ -169,30 +173,31 @@ export const STATION_VISUAL_PROFILES = {
     defaultMode: 'hybrid',
     hybridGlow: 0.2,
     zenGlow: 0.34,
-    asciiFontSize: 13.5,
-    targetFps: 26,
-    cycleMs: 20000,
+    asciiFontSize: 12.5,
+    targetFps: 36,
+    baseFlow: 0.5,
+    cycleMs: 22000,
     blendSec: 4.5,
     beatSyncWaitQuiet: false,
     charset: " .,:;'~^*oO8@",
     colorMix: 0.74,
     secondaryRGB: [224, 62, 168],
     analysisGain: 0.85,
-    analysisEQ: { type: 'peaking', frequency: 720, Q: 0.8, gain: 4.6 },
-    bandWeights: { bass: 0.44, mid: 0.48, high: 0.08 },
-    kickMix: { sub: 0.66, mid: 0.34 },
-    kickSensitivity: 1.3,
-    beatFloor: 0.024,
-    attack: 0.48,
-    release: 0.14,
-    beatRelease: 0.13,
-    contrast: 1.16,
+    analysisEQ: { type: 'lowpass', frequency: 1250, Q: 0.75, gain: 0 },
+    bandWeights: { bass: 0.76, mid: 0.2, high: 0.04 },
+    kickMix: { sub: 0.92, mid: 0.08 },
+    kickSensitivity: 1.18,
+    beatFloor: 0.03,
+    attack: 0.34,
+    release: 0.1,
+    beatRelease: 0.1,
+    contrast: 1.12,
     blackFloor: 0.05,
-    gamma: 0.88,
-    highlightKnee: 0.26,
-    react: [0.04, 0.26, 0.006, 0.05],
-    beatBoost: 0.34,
-    sparkleStrength: 0.44,
+    gamma: 0.91,
+    highlightKnee: 0.34,
+    react: [0.03, 0.18, 0.006, 0.08],
+    beatBoost: 0.18,
+    sparkleStrength: 0.0,
     presets: STATION_PRESET_POOLS.fuzz,
   },
   nocturne: {
@@ -200,30 +205,31 @@ export const STATION_VISUAL_PROFILES = {
     defaultMode: 'hybrid',
     hybridGlow: 0.18,
     zenGlow: 0.3,
-    asciiFontSize: 13.5,
-    targetFps: 24,
-    cycleMs: 22000,
+    asciiFontSize: 12.5,
+    targetFps: 36,
+    baseFlow: 0.42,
+    cycleMs: 24000,
     blendSec: 5.0,
     beatSyncWaitQuiet: true,
     charset: ' .,:;-~=+*#%@',
     colorMix: 0.66,
     secondaryRGB: [158, 92, 255],
     analysisGain: 0.82,
-    analysisEQ: { type: 'lowpass', frequency: 2200, Q: 0.75, gain: 0 },
-    bandWeights: { bass: 0.66, mid: 0.24, high: 0.1 },
-    kickMix: { sub: 0.82, mid: 0.18 },
-    kickSensitivity: 1.36,
-    beatFloor: 0.018,
-    attack: 0.32,
-    release: 0.09,
-    beatRelease: 0.09,
-    contrast: 1.12,
+    analysisEQ: { type: 'lowpass', frequency: 900, Q: 0.7, gain: 0 },
+    bandWeights: { bass: 0.84, mid: 0.14, high: 0.02 },
+    kickMix: { sub: 0.96, mid: 0.04 },
+    kickSensitivity: 1.16,
+    beatFloor: 0.028,
+    attack: 0.26,
+    release: 0.08,
+    beatRelease: 0.08,
+    contrast: 1.09,
     blackFloor: 0.065,
-    gamma: 0.92,
-    highlightKnee: 0.28,
-    react: [0.022, 0.12, 0.0, 0.22],
-    beatBoost: 0.22,
-    sparkleStrength: 0.38,
+    gamma: 0.94,
+    highlightKnee: 0.36,
+    react: [0.018, 0.1, 0.0, 0.16],
+    beatBoost: 0.14,
+    sparkleStrength: 0.0,
     presets: STATION_PRESET_POOLS.nocturne,
   },
 };
@@ -233,30 +239,31 @@ const DEFAULT_VISUAL_PROFILE = {
   defaultMode: 'ascii',
   hybridGlow: 0.18,
   zenGlow: 0.28,
-  asciiFontSize: 14,
-  targetFps: 28,
-  cycleMs: 18000,
-  blendSec: 3.0,
+  asciiFontSize: 12.5,
+  targetFps: 36,
+  baseFlow: 0.52,
+  cycleMs: 20000,
+  blendSec: 3.5,
   beatSyncWaitQuiet: false,
   charset: FALLBACK_CHARSET,
   colorMix: 0.68,
   secondaryRGB: [180, 220, 255],
   analysisGain: 0.84,
-  analysisEQ: { type: 'lowshelf', frequency: 120, Q: 0.8, gain: 4.0 },
-  bandWeights: { bass: 0.54, mid: 0.32, high: 0.14 },
-  kickMix: { sub: 0.76, mid: 0.24 },
-  kickSensitivity: 1.3,
-  beatFloor: 0.024,
-  attack: 0.58,
-  release: 0.16,
-  beatRelease: 0.16,
-  contrast: 1.15,
+  analysisEQ: { type: 'lowpass', frequency: 1150, Q: 0.75, gain: 0 },
+  bandWeights: { bass: 0.82, mid: 0.16, high: 0.02 },
+  kickMix: { sub: 0.95, mid: 0.05 },
+  kickSensitivity: 1.2,
+  beatFloor: 0.03,
+  attack: 0.36,
+  release: 0.1,
+  beatRelease: 0.11,
+  contrast: 1.12,
   blackFloor: 0.055,
-  gamma: 0.9,
-  highlightKnee: 0.26,
-  react: [0.044, 0.12, 0.0, 0.06],
-  beatBoost: 0.36,
-  sparkleStrength: 0.5,
+  gamma: 0.92,
+  highlightKnee: 0.34,
+  react: [0.032, 0.12, 0.0, 0.06],
+  beatBoost: 0.19,
+  sparkleStrength: 0.0,
   presets: [],
 };
 
@@ -310,7 +317,7 @@ function parseHexColor(hex) {
   return [255, 42, 42];
 }
 
-function wrapBannerText(text, maxChars) {
+function wrapBannerText(text, maxChars, maxLines = 2) {
   const clean = (text || '').trim().replace(/\s+/g, ' ');
   if (!clean) return [];
   if (clean.length <= maxChars) return [clean];
@@ -324,10 +331,10 @@ function wrapBannerText(text, maxChars) {
     } else {
       lines.push(current);
       current = word;
-      if (lines.length === 2) break;
+      if (lines.length === maxLines) break;
     }
   }
-  if (current && lines.length < 2) {
+  if (current && lines.length < maxLines) {
     lines.push(current);
   }
   return lines;
@@ -551,9 +558,22 @@ export function createVisualizer({
       return Math.max(6, Math.min(32, asciiResolutionOverride));
     }
     if (isNarrowViewport()) {
-      return 13;
+      return 12;
     }
-    return Math.max(6, Math.min(32, Number(activeProfile.asciiFontSize) || 13.5));
+    return Math.max(6, Math.min(32, Number(activeProfile.asciiFontSize) || 12.5));
+  }
+
+  function resolveEffectiveFlowSpeed() {
+    const base = Number(activeProfile.baseFlow) || 0.52;
+    return Math.max(0.16, Math.min(1.4, base * flowSpeed));
+  }
+
+  function resolveRenderTargetFps() {
+    // Strictly decoupled from flowSpeed so motion stays silky at >= 30 FPS on mobile & PC
+    if (isNarrowOrTouch()) {
+      return 32;
+    }
+    return Math.max(32, Number(activeProfile.targetFps) || 36);
   }
 
   function getRawActiveCharset() {
@@ -627,12 +647,13 @@ export function createVisualizer({
       fallbackReason: engine === 'fallback' ? fallbackReason || 'Unknown WebGL/WASM failure' : '',
       asciiBackend: asciiRenderer.getBackend(),
       flowSpeed,
+      effectiveFlowSpeed: Math.round(resolveEffectiveFlowSpeed() * 1000) / 1000,
       effectiveMode: eff,
       configuredMode,
       stationSlug: activeStationSlug || 'default',
       profileLabel: activeProfile.label,
       profileMode: activeProfile.defaultMode,
-      targetFps: Number(activeProfile.targetFps) || 28,
+      targetFps: resolveRenderTargetFps(),
       cycleSec: Math.round(getCycleMs() / 1000),
       blendSec: Number(activeProfile.blendSec) || 3.0,
       hybridGlow: resolveEffectiveHybridGlow(),
@@ -670,12 +691,13 @@ export function createVisualizer({
   function computeVizDimensions() {
     const mobile = isNarrowOrTouch();
     const eff = resolveEffectiveMode();
-    // Lightweight internal render resolution on mobile keeps Butterchurn smooth at 24–30 FPS
-    const maxW = mobile ? 420 : eff === 'fluid' ? 960 : 768;
-    const maxH = mobile ? 540 : eff === 'fluid' ? 540 : 432;
+    // ASCII/Hybrid samples 1 pixel per 12px cell (~54x66 on mobile, ~260x85 on 1080p),
+    // so 240x320 (mobile) / 480x270 (desktop) gives >2x supersampling at 2-3x faster GPU frame times (>=30 FPS).
+    const maxW = mobile ? 240 : eff === 'fluid' ? 854 : 480;
+    const maxH = mobile ? 320 : eff === 'fluid' ? 480 : 270;
     const scale = Math.min(1, maxW / Math.max(1, viewW), maxH / Math.max(1, viewH));
-    vizW = Math.max(224, Math.round(viewW * scale));
-    vizH = Math.max(192, Math.round(viewH * scale));
+    vizW = Math.max(180, Math.round(viewW * scale));
+    vizH = Math.max(160, Math.round(viewH * scale));
   }
 
   function syncCanvasModeSize() {
@@ -746,8 +768,9 @@ export function createVisualizer({
   }
 
   function resize() {
-    const maxDpr = isNarrowOrTouch() ? 1.0 : 1.5;
-    dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    // 1:1 CSS-pixel backing store sampling from the 2x supersampled glyph atlas keeps 12px glyphs
+    // razor-sharp while cutting fragment fillrate by >55% on HiDPI laptops and mobile screens.
+    dpr = 1.0;
     viewW = Math.max(1, (canvasEl && canvasEl.clientWidth) || window.innerWidth);
     viewH = Math.max(1, (canvasEl && canvasEl.clientHeight) || window.innerHeight);
 
@@ -948,7 +971,8 @@ export function createVisualizer({
         }
 
         try {
-          await bcViz.loadPreset(preset, blend);
+          const scaledBlend = blend > 0 ? blend * resolveEffectiveFlowSpeed() : 0;
+          await bcViz.loadPreset(preset, scaledBlend);
           if (token !== bcInitToken || !bcViz) return false;
           currentPresetName = name;
           currentDeckPos = pos + 1;
@@ -1012,7 +1036,8 @@ export function createVisualizer({
         }
         try {
           if (name !== currentPresetName) {
-            await bcViz.loadPreset(preset, blend);
+            const scaledBlend = blend > 0 ? blend * resolveEffectiveFlowSpeed() : 0;
+            await bcViz.loadPreset(preset, scaledBlend);
             if (token !== bcInitToken || !bcViz) return false;
           }
           currentPresetName = name;
@@ -1093,8 +1118,8 @@ export function createVisualizer({
         const viz = butterchurn.createVisualizer(targetCtx, canvasEl, {
           width: vizW,
           height: vizH,
-          meshWidth: mobile ? 32 : 48,
-          meshHeight: mobile ? 24 : 36,
+          meshWidth: mobile ? 24 : 40,
+          meshHeight: mobile ? 18 : 30,
           pixelRatio: 1,
           onlyUseWASM: true,
         });
@@ -1181,11 +1206,12 @@ export function createVisualizer({
     if (!analyser || !audioCtx) return;
     const binCount = analyser.frequencyBinCount;
     const hzPerBin = (audioCtx.sampleRate || 44100) / (analyser.fftSize || 512);
-    bassBinStart = Math.max(1, Math.floor(20 / hzPerBin));
+    // Focus kick/bass detection strictly on sub-bass / kick (35-130 Hz)
+    bassBinStart = Math.max(1, Math.floor(35 / hzPerBin));
     subBassBinEnd = Math.min(binCount - 1, Math.max(bassBinStart + 1, Math.ceil(130 / hzPerBin)));
-    bassBinEnd = Math.min(binCount - 1, Math.max(subBassBinEnd + 1, Math.ceil(190 / hzPerBin)));
-    midBinEnd = Math.min(binCount - 1, Math.max(bassBinEnd + 1, Math.ceil(2200 / hzPerBin)));
-    highBinEnd = Math.min(binCount, Math.max(midBinEnd + 1, Math.ceil(12000 / hzPerBin)));
+    bassBinEnd = Math.min(binCount - 1, Math.max(subBassBinEnd + 1, Math.ceil(180 / hzPerBin)));
+    midBinEnd = Math.min(binCount - 1, Math.max(bassBinEnd + 1, Math.ceil(1600 / hzPerBin)));
+    highBinEnd = Math.min(binCount, Math.max(midBinEnd + 1, Math.ceil(6000 / hzPerBin)));
   }
 
   function updateBandAgc(raw, floor, peak, minSpan, dt, outBuf, idx) {
@@ -1282,49 +1308,50 @@ export function createVisualizer({
     }
 
     const km = activeProfile.kickMix || DEFAULT_VISUAL_PROFILE.kickMix;
-    const kickSens = Number(activeProfile.kickSensitivity) || 1.3;
-    const beatFloor = Number(activeProfile.beatFloor) || 0.024;
+    const kickSens = Number(activeProfile.kickSensitivity) || 1.2;
+    const beatFloor = Number(activeProfile.beatFloor) || 0.03;
     const kickRaw = km.sub * rawSubBass + km.mid * rawMid;
     const onset = Math.max(0, kickRaw - prevKickRaw);
     prevKickRaw = kickRaw;
 
-    const shortAlpha = 1 - Math.exp(-dt / 0.28);
+    // Longer averaging window (0.42s) + smooth peak tracking isolates real kick/bass groove without jitter
+    const shortAlpha = 1 - Math.exp(-dt / 0.42);
     shortKickAvg += (kickRaw - shortKickAvg) * shortAlpha;
-    const deltaAboveAvg = Math.max(0, kickRaw - shortKickAvg * 1.015);
-    const rawFlux = (onset * 2.15 + deltaAboveAvg * 2.55) * kickSens;
+    const deltaAboveAvg = Math.max(0, kickRaw - shortKickAvg * 1.04);
+    const rawFlux = (onset * 1.35 + deltaAboveAvg * 1.95) * kickSens;
 
-    const peakAlpha = rawFlux > kickPeakTrack ? 1 - Math.exp(-dt / 0.06) : 1 - Math.exp(-dt / 1.9);
+    const peakAlpha = rawFlux > kickPeakTrack ? 1 - Math.exp(-dt / 0.14) : 1 - Math.exp(-dt / 2.6);
     kickPeakTrack = Math.max(beatFloor, kickPeakTrack + (rawFlux - kickPeakTrack) * peakAlpha);
-    const normBeat = Math.max(0, Math.min(1, Math.pow(rawFlux / kickPeakTrack, 0.82)));
+    const normBeat = Math.max(0, Math.min(1, Math.pow(rawFlux / kickPeakTrack, 0.92)));
 
-    updateBandAgc(rawBass, agcBassFloor, agcBassPeak, 0.06, dt, agcScratch, 0);
+    updateBandAgc(rawBass, agcBassFloor, agcBassPeak, 0.07, dt, agcScratch, 0);
     const normBass = agcScratch[0];
     agcBassFloor = agcScratch[3];
     agcBassPeak = agcScratch[6];
 
-    updateBandAgc(rawMid, agcMidFloor, agcMidPeak, 0.05, dt, agcScratch, 1);
+    updateBandAgc(rawMid, agcMidFloor, agcMidPeak, 0.06, dt, agcScratch, 1);
     const normMid = agcScratch[1];
     agcMidFloor = agcScratch[4];
     agcMidPeak = agcScratch[7];
 
-    updateBandAgc(rawHigh, agcHighFloor, agcHighPeak, 0.045, dt, agcScratch, 2);
+    updateBandAgc(rawHigh, agcHighFloor, agcHighPeak, 0.06, dt, agcScratch, 2);
     const normHigh = agcScratch[2];
     agcHighFloor = agcScratch[5];
     agcHighPeak = agcScratch[8];
 
     const frames60 = Math.min(3.0, Math.max(0.25, dt * 60));
-    const atk = 1 - Math.pow(1 - Math.min(0.94, activeProfile.attack || 0.58), frames60);
-    const rel = 1 - Math.pow(1 - Math.min(0.65, activeProfile.release || 0.16), frames60);
+    const atk = 1 - Math.pow(1 - Math.min(0.6, activeProfile.attack || 0.36), frames60);
+    const rel = 1 - Math.pow(1 - Math.min(0.25, activeProfile.release || 0.1), frames60);
 
     sBass += (normBass > sBass ? atk : rel) * (normBass - sBass);
-    sMid += (normMid > sMid ? atk : rel) * (normMid - sMid);
-    sHigh += (normHigh > sHigh ? atk : rel) * (normHigh - sHigh);
+    sMid += (normMid > sMid ? atk * 0.65 : rel) * (normMid - sMid);
+    sHigh += (normHigh > sHigh ? atk * 0.4 : rel) * (normHigh - sHigh);
 
     const w = activeProfile.bandWeights || DEFAULT_VISUAL_PROFILE.bandWeights;
     sEnergy = Math.max(0, Math.min(1, w.bass * sBass + w.mid * sMid + w.high * sHigh));
 
-    const beatAtk = 1 - Math.pow(1 - 0.86, frames60);
-    const beatRel = 1 - Math.pow(1 - Math.min(0.45, activeProfile.beatRelease || 0.16), frames60);
+    const beatAtk = 1 - Math.pow(1 - 0.46, frames60);
+    const beatRel = 1 - Math.pow(1 - Math.min(0.22, activeProfile.beatRelease || 0.11), frames60);
     beatFlux += (normBeat > beatFlux ? beatAtk : beatRel) * (normBeat - beatFlux);
 
     return true;
@@ -1401,20 +1428,22 @@ export function createVisualizer({
     return smoothstep01(1 - (elapsed - ASCII_BANNER_FADE_IN_MS - ASCII_BANNER_HOLD_MS) / ASCII_BANNER_FADE_OUT_MS);
   }
 
-  // Compute safe free horizontal corridor between open desktop side panels so giant ASCII
-  // track banners NEVER bleed behind open RECENTLY_PLAYED / CHAT / <3_TRACKS panels.
-  function computeBannerSafeCorridor(cols, charW) {
+  // Compute safe free horizontal & vertical corridor for embedded ASCII track banners
+  // on both Desktop (between open left/right panels) and Mobile (centered in open vertical zone).
+  function computeBannerSafeCorridor(cols, rows, charW, cellH) {
     const zen = document.body.classList.contains('zen-active');
-    const padPx = 26;
-    let leftPx = viewW * 0.09;
-    let rightPx = viewW * 0.91;
+    const narrow = isNarrowViewport();
+    let leftPx = narrow ? Math.max(10, viewW * 0.05) : viewW * 0.09;
+    let rightPx = narrow ? Math.min(viewW - 10, viewW * 0.95) : viewW * 0.91;
+    let topPx = narrow ? 150 : viewH * 0.14;
+    let bottomPx = narrow ? Math.max(240, viewH - 165) : viewH * 0.86;
 
-    if (!zen) {
+    if (!zen && !narrow) {
       const histEl = document.getElementById('history-container');
       if (histEl && !histEl.hidden && !histEl.classList.contains('collapsed')) {
         const r = histEl.getBoundingClientRect();
         if (r.width > 0 && r.right > leftPx) {
-          leftPx = r.right + padPx;
+          leftPx = r.right + 26;
         }
       }
       for (const id of ['chat-container', 'hearts-container']) {
@@ -1422,32 +1451,73 @@ export function createVisualizer({
         if (el && !el.hidden && !el.classList.contains('collapsed')) {
           const r = el.getBoundingClientRect();
           if (r.width > 0 && r.left < rightPx) {
-            rightPx = r.left - padPx;
+            rightPx = r.left - 26;
           }
         }
       }
+    } else if (narrow && !zen) {
+      // On narrow mobile viewports, place the embedded ASCII title cleanly below collapsed panel headers
+      // and above the bottom listeners/cover/trackbar zone so it never clips or hides behind UI chrome.
+      let panelsBottom = 64;
+      for (const id of ['history-container', 'chat-container', 'hearts-container']) {
+        const el = document.getElementById(id);
+        if (el && !el.hidden) {
+          const r = el.getBoundingClientRect();
+          if (r.height > 0 && r.bottom > panelsBottom && r.bottom < viewH * 0.62) {
+            panelsBottom = r.bottom;
+          }
+        }
+      }
+      topPx = Math.max(76, panelsBottom + 14);
+      const bottomBar = document.getElementById('bottom-status-bar');
+      const tb = document.getElementById('trackbar');
+      let lowerLimit = viewH - 150;
+      if (bottomBar) {
+        const br = bottomBar.getBoundingClientRect();
+        if (br.top > topPx + 60) lowerLimit = Math.min(lowerLimit, br.top - 14);
+      } else if (tb) {
+        const tr = tb.getBoundingClientRect();
+        if (tr.top > topPx + 60) lowerLimit = Math.min(lowerLimit, tr.top - 14);
+      }
+      bottomPx = Math.max(topPx + 96, lowerLimit);
     }
 
     // Guarantee a readable central corridor even on narrow laptops with both panels expanded
-    const minWidthPx = viewW * 0.24;
+    const minWidthPx = narrow ? viewW * 0.8 : viewW * 0.24;
     if (rightPx - leftPx < minWidthPx) {
       const mid = (leftPx + rightPx) * 0.5;
-      leftPx = Math.max(16, mid - minWidthPx * 0.5);
-      rightPx = Math.min(viewW - 16, mid + minWidthPx * 0.5);
+      leftPx = Math.max(10, mid - minWidthPx * 0.5);
+      rightPx = Math.min(viewW - 10, mid + minWidthPx * 0.5);
     }
 
     const safeLeftCol = Math.max(1, Math.round(leftPx / Math.max(1, charW)));
     const safeRightCol = Math.min(cols - 1, Math.round(rightPx / Math.max(1, charW)));
     const safeWidthCols = Math.max(12, safeRightCol - safeLeftCol);
     const safeCenterCol = safeLeftCol + safeWidthCols * 0.5;
-    return { safeLeftCol, safeRightCol, safeWidthCols, safeCenterCol };
+
+    const safeTopRow = Math.max(1, Math.round(topPx / Math.max(1, cellH)));
+    const safeBottomRow = Math.min(rows - 1, Math.round(bottomPx / Math.max(1, cellH)));
+    const safeHeightRows = Math.max(6, safeBottomRow - safeTopRow);
+    const safeCenterRow = safeTopRow + safeHeightRows * 0.5;
+
+    return {
+      safeLeftCol,
+      safeRightCol,
+      safeWidthCols,
+      safeCenterCol,
+      safeTopRow,
+      safeBottomRow,
+      safeHeightRows,
+      safeCenterRow,
+    };
   }
 
   function ensureBannerCanvas(cols, rows, charW, cellH) {
     if (!bannerCtx) return '';
     const aspect = Math.max(0.5, Math.min(3, cellH / Math.max(1, charW)));
-    const corridor = computeBannerSafeCorridor(cols, charW);
-    const key = `${cols}x${rows}x${Math.round(aspect * 10)}|${corridor.safeLeftCol}-${corridor.safeRightCol}|${bannerPrimary}|${bannerSecondary}`;
+    const narrow = isNarrowViewport();
+    const corridor = computeBannerSafeCorridor(cols, rows, charW, cellH);
+    const key = `${cols}x${rows}x${Math.round(aspect * 10)}|${corridor.safeLeftCol}-${corridor.safeRightCol}|${corridor.safeTopRow}-${corridor.safeBottomRow}|${bannerPrimary}|${bannerSecondary}`;
     if (key === bannerCacheKey) return key;
 
     bannerCacheKey = key;
@@ -1456,26 +1526,30 @@ export function createVisualizer({
     bannerCtx.setTransform(1, 0, 0, 1, 0, 0);
     bannerCtx.clearRect(0, 0, cols, rows);
 
-    const maxCharsPerLine = Math.max(10, Math.min(26, Math.floor(corridor.safeWidthCols * 0.34)));
+    const maxCharsPerLine = narrow
+      ? Math.max(9, Math.min(18, Math.floor(corridor.safeWidthCols * 0.3)))
+      : Math.max(10, Math.min(26, Math.floor(corridor.safeWidthCols * 0.34)));
+    const maxPrimaryLines = narrow ? 3 : 2;
+    const maxSecondaryLines = narrow ? 2 : 2;
     const lines = [];
     if (bannerPrimary) {
-      lines.push(...wrapBannerText(bannerPrimary.toUpperCase(), maxCharsPerLine));
+      lines.push(...wrapBannerText(bannerPrimary.toUpperCase(), maxCharsPerLine, maxPrimaryLines));
     }
     if (bannerSecondary) {
-      lines.push(...wrapBannerText(bannerSecondary.toUpperCase(), maxCharsPerLine).slice(0, 2));
+      lines.push(...wrapBannerText(bannerSecondary.toUpperCase(), maxCharsPerLine, maxSecondaryLines));
     }
     if (lines.length === 0) return '';
 
-    const logicalH = rows * aspect;
-    const maxWidth = corridor.safeWidthCols * 0.92;
-    const maxHeight = logicalH * 0.42;
-    let size = Math.max(6, Math.min(Math.floor(logicalH * 0.14), Math.floor(maxHeight / lines.length)));
+    const safeLogicalH = corridor.safeHeightRows * aspect;
+    const maxWidth = corridor.safeWidthCols * (narrow ? 0.94 : 0.92);
+    const maxHeight = safeLogicalH * (narrow ? 0.72 : 0.48);
+    let size = Math.max(5.5, Math.min(Math.floor(safeLogicalH * (narrow ? 0.22 : 0.16)), Math.floor(maxHeight / lines.length)));
 
     bannerCtx.setTransform(1, 0, 0, 1 / aspect, 0, 0);
     bannerCtx.textAlign = 'center';
     bannerCtx.textBaseline = 'middle';
 
-    while (size > 5) {
+    while (size > 4.5) {
       bannerCtx.font = `900 ${size}px sans-serif`;
       let widest = 0;
       for (const l of lines) {
@@ -1485,14 +1559,15 @@ export function createVisualizer({
       if (widest <= maxWidth && size * 1.24 * lines.length <= maxHeight) {
         break;
       }
-      size -= 1;
+      size -= 0.5;
     }
 
     bannerCtx.font = `900 ${size}px sans-serif`;
     bannerCtx.fillStyle = '#ffffff';
     const lineStep = size * 1.24;
     const totalH = lineStep * lines.length;
-    const startY = logicalH * 0.5 - totalH * 0.5 + lineStep * 0.5;
+    const centerLogicalY = corridor.safeCenterRow * aspect;
+    const startY = centerLogicalY - totalH * 0.5 + lineStep * 0.5;
 
     for (let i = 0; i < lines.length; i++) {
       bannerCtx.fillText(lines[i], corridor.safeCenterCol, startY + i * lineStep, maxWidth);
@@ -1531,12 +1606,12 @@ export function createVisualizer({
     const cols = Math.max(8, Math.ceil(viewW / metrics.charW));
     const rows = Math.max(6, Math.ceil(viewH / metrics.cellH));
 
-    const bannerAlpha = !isNarrowViewport() ? getBannerAlpha() : 0;
+    const bannerAlpha = getBannerAlpha();
     const bKey = bannerAlpha > 0.005 ? ensureBannerCanvas(cols, rows, metrics.charW, metrics.cellH) : '';
 
-    const audioDensityLift = sEnergy * 0.1 + beatFlux * 0.16;
-    const effectiveContrast = (activeProfile.contrast || 1.14) * (1 + audioDensityLift);
-    const contourGain = 3.0 + sEnergy * 1.0 + beatFlux * 1.2;
+    const audioDensityLift = Math.min(0.14, sBass * 0.08 + beatFlux * 0.08);
+    const effectiveContrast = (activeProfile.contrast || 1.12) * (1 + audioDensityLift);
+    const contourGain = 2.8 + sBass * 0.7 + beatFlux * 0.65;
 
     asciiRenderer.render({
       sourceCanvas,
@@ -1703,8 +1778,7 @@ export function createVisualizer({
     const dtSec = Math.min(0.05, Math.max(0.004, rawDtSec));
     lastFrameTimeMs = nowMs;
 
-    const maxDpr = isNarrowOrTouch() ? 1.0 : 1.5;
-    const curDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    const curDpr = 1.0;
     const curW = Math.max(1, (canvasEl && canvasEl.clientWidth) || window.innerWidth);
     const curH = Math.max(1, (canvasEl && canvasEl.clientHeight) || window.innerHeight);
     if (curDpr !== dpr || curW !== viewW || curH !== viewH) {
@@ -1716,12 +1790,15 @@ export function createVisualizer({
 
     if (isButterchurnActive()) {
       tickMonotonicPresetCycle(nowMs);
-      const baseFps = Number(activeProfile.targetFps) || 28;
-      const targetFps = Math.max(15, Math.min(45, baseFps * flowSpeed));
-      const minFrameMs = 1000 / targetFps;
+      // Render cadence stays locked at smooth >= 30 FPS regardless of flowSpeed.
+      // flowSpeed strictly scales Butterchurn's animation elapsedTime so motion slows/speeds
+      // fluidly without ever dropping frame rate.
+      const renderTargetFps = resolveRenderTargetFps();
+      const minFrameMs = 1000 / renderTargetFps;
       const elapsedBc = nowMs - lastBcRenderMs;
       if (lastBcRenderMs === 0 || elapsedBc >= minFrameMs - 1.5) {
-        const bcDt = lastBcRenderMs > 0 ? Math.min(0.12, Math.max(1 / 60, elapsedBc / 1000)) : 1 / targetFps;
+        const bcDt = lastBcRenderMs > 0 ? Math.min(0.1, Math.max(1 / 120, elapsedBc / 1000)) : 1 / renderTargetFps;
+        const effFlow = resolveEffectiveFlowSpeed();
         if (lastBcRenderMs > 0 && elapsedBc > 4 && elapsedBc < 500) {
           fpsSmooth += 0.18 * (1000 / elapsedBc - fpsSmooth);
         }
@@ -1729,14 +1806,15 @@ export function createVisualizer({
         let renderedOk = false;
         try {
           ctx.setTransform(1, 0, 0, 1, 0, 0);
-          bcViz.render({ elapsedTime: bcDt });
+          bcViz.render({ elapsedTime: bcDt * effFlow });
           renderedOk = true;
           consecutiveRenderErrors = 0;
         } catch (err) {
           handleButterchurnRenderError(err);
         }
         if (renderedOk && (eff === 'ascii' || eff === 'hybrid')) {
-          renderAsciiLayer(eff, bcDt, canvasEl);
+          // Upload Butterchurn's internal WebGL2 canvas directly to GPU ASCII (avoids 2D copy stall)
+          renderAsciiLayer(eff, bcDt, (bcViz && bcViz.internalCanvas) || canvasEl);
         }
       }
     } else {
@@ -1833,7 +1911,9 @@ export function createVisualizer({
     lastTrackKey = key;
 
     const eff = resolveEffectiveMode();
-    const useAsciiBanner = (eff === 'ascii' || eff === 'hybrid') && !isNarrowViewport();
+    // Embed track title directly inside the ASCII visualization on BOTH Desktop and Mobile
+    // whenever ASCII/Hybrid visualization is active (HTML #title-card only for pure fluid mode).
+    const useAsciiBanner = eff === 'ascii' || eff === 'hybrid';
 
     if (useAsciiBanner) {
       bannerPrimary = title || artist || stationName;
@@ -2059,16 +2139,30 @@ export function createVisualizer({
       const fontSize = resolveEffectiveAsciiFontSize();
       const metrics = asciiRenderer.ensureMetrics(getRawActiveCharset(), fontSize, fontFamily);
       const cols = Math.max(8, Math.ceil(viewW / metrics.charW));
-      const corridor = computeBannerSafeCorridor(cols, metrics.charW);
+      const rows = Math.max(6, Math.ceil(viewH / metrics.cellH));
+      const corridor = computeBannerSafeCorridor(cols, rows, metrics.charW, metrics.cellH);
+      const alpha = getBannerAlpha();
+      const eff = resolveEffectiveMode();
       return {
         viewW,
+        viewH,
         cols,
+        rows,
+        fontSize,
         charW: metrics.charW,
+        cellH: metrics.cellH,
+        bannerActive: alpha > 0.005,
+        bannerAlpha: alpha,
+        bannerMode: eff === 'ascii' || eff === 'hybrid' ? 'ascii' : eff === 'fluid' ? 'html' : 'none',
         safeLeftCol: corridor.safeLeftCol,
         safeRightCol: corridor.safeRightCol,
         safeWidthCols: corridor.safeWidthCols,
+        safeTopRow: corridor.safeTopRow,
+        safeBottomRow: corridor.safeBottomRow,
         safeLeftPx: Math.round(corridor.safeLeftCol * metrics.charW),
         safeRightPx: Math.round(corridor.safeRightCol * metrics.charW),
+        safeTopPx: Math.round(corridor.safeTopRow * metrics.cellH),
+        safeBottomPx: Math.round(corridor.safeBottomRow * metrics.cellH),
       };
     },
 

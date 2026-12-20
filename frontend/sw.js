@@ -1,5 +1,5 @@
-/* sw.js — Minimal same-origin Service Worker for Chrome PWA installability.
- * Strictly NEVER intercepts or caches /listen/*, /api/*, /party/*, /covers/*, or SSE streams. */
+/* sw.js — Minimal same-origin Service Worker for Chrome Desktop & Android PWA installability.
+ * Strictly NEVER intercepts or caches /listen/*, /api/*, /party/*, /covers/*, playlists, or SSE streams. */
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -16,7 +16,10 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Explicitly bypass all audio streams, Party Mode segments, API calls, SSE, and playlists.
+  const accept = req.headers.get('accept') || '';
+  if (accept.includes('text/event-stream')) return;
+
+  // Strictly bypass all audio streams, Party Mode segments, API endpoints, covers, and playlists.
   const p = url.pathname;
   if (
     p.startsWith('/listen/') ||
@@ -29,6 +32,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Pass-through network fetch without caching live streams or breaking strict CSP.
-  return;
+  // Pure network pass-through for document navigation so Chromium recognizes a non-no-op
+  // fetch handler for real PWA/WebAPK installation without caching live streams or breaking CSP.
+  if (req.mode === 'navigate' || p === '/' || p === '/index.html') {
+    event.respondWith(fetch(req));
+  }
 });

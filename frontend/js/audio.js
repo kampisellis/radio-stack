@@ -45,7 +45,7 @@ export function createAudioEngine({
   let analysisReady = false;
   let routingMode = 'unbound'; // 'unbound' | 'capture-stream' | 'native-ios-unbound' | 'media-element' | 'party-worklet'
   let currentAnalysisGain = 0.84;
-  let currentAnalysisEQ = { type: 'lowshelf', frequency: 120, Q: 0.8, gain: 4.0 };
+  let currentAnalysisEQ = { type: 'lowpass', frequency: 1200, Q: 0.75, gain: 0 };
 
   // Opt-in Party Mode Web Audio nodes (AudioWorklet -> masterGain + analysisFilterNode)
   let partyMode = false;
@@ -429,8 +429,8 @@ export function createAudioEngine({
     if (!analyserNode) {
       analyserNode = audioCtx.createAnalyser();
       analyserNode.fftSize = 512;
-      // Snappy 0.28 smoothing captures crisp kick/snare transients cleanly
-      analyserNode.smoothingTimeConstant = 0.28;
+      // Smooth 0.62 time constant tracks deep bass/kick cleanly without nervous high-freq flicker
+      analyserNode.smoothingTimeConstant = 0.62;
     }
     if (!analysisFilterNode) {
       analysisFilterNode = audioCtx.createBiquadFilter();

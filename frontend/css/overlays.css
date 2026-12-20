@@ -98,6 +98,61 @@
   pointer-events: none;
 }
 
+/* Discreet terminal PWA install announcement (top-center on Desktop, above bottom bar on Mobile, 0 overlap) */
+#install-banner {
+  position: fixed;
+  top: var(--edge-gap);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 49;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(460px, calc(100vw - 32px));
+  padding: 6px 10px;
+  background: var(--panel-bg-strong);
+  border: 1px solid var(--theme-color);
+  color: var(--theme-color);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  transition: opacity 0.25s ease;
+}
+
+body.zen-active #install-banner {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.install-banner-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.install-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.install-banner-btn,
+.install-banner-close {
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid var(--theme-color);
+  background: transparent;
+  color: var(--theme-color);
+  cursor: pointer;
+}
+
+.install-banner-btn:hover,
+.install-banner-close:hover {
+  background: var(--theme-color);
+  color: #000000;
+}
+
 /* Album Cover Zoom Lightbox */
 #cover-lightbox {
   position: fixed;

@@ -70,24 +70,26 @@ type AcousticAnalysis struct {
 	IntroSec       float64
 	OutroSec       float64
 	Energy         float64
+	FramesParsed   int
 }
 
 // Result holds the full enrichment result for a track.
 type Result struct {
-	TrackID     int64
-	DurationSec float64
-	Artist      string
-	Title       string
-	Album       string
-	CoverHash   string
-	TrackGainDB *float64
-	CueInSec    *float64
-	CueOutSec   *float64
-	IntroSec    *float64
-	OutroSec    *float64
-	Energy      *float64
-	BPM         *float64
-	CamelotKey  string
+	TrackID         int64
+	DurationSec     float64
+	Artist          string
+	Title           string
+	Album           string
+	CoverHash       string
+	TrackGainDB     *float64
+	CueInSec        *float64
+	CueOutSec       *float64
+	IntroSec        *float64
+	OutroSec        *float64
+	Energy          *float64
+	BPM             *float64
+	CamelotKey      string
+	AnalysisVersion int
 }
 
 // Job represents a single track enrichment job for the bounded worker pool.
@@ -343,7 +345,7 @@ func (e *Extractor) ProcessTrack(ctx context.Context, track store.Track) (Result
 		res.DurationSec = track.DurationSec
 	}
 
-	if track.TrackGainDB != nil && track.CueInSec != nil && track.CueOutSec != nil {
+	if track.TrackGainDB != nil && track.CueInSec != nil && track.CueOutSec != nil && track.AnalysisVersion >= store.CurrentAnalysisVersion {
 		v := *track.TrackGainDB
 		res.TrackGainDB = &v
 		ci := *track.CueInSec
@@ -353,6 +355,7 @@ func (e *Extractor) ProcessTrack(ctx context.Context, track store.Track) (Result
 		res.IntroSec = track.IntroSec
 		res.OutroSec = track.OutroSec
 		res.Energy = track.Energy
+		res.AnalysisVersion = track.AnalysisVersion
 	} else if e.ffmpegBin != "" {
 		if analysis, err := e.AnalyzeAudio(ctx, cleanPath, res.DurationSec); err == nil {
 			g := analysis.TrackGainDB
@@ -367,6 +370,9 @@ func (e *Extractor) ProcessTrack(ctx context.Context, track store.Track) (Result
 			res.IntroSec = &inS
 			res.OutroSec = &outS
 			res.Energy = &en
+			if analysis.FramesParsed >= 4 {
+				res.AnalysisVersion = store.CurrentAnalysisVersion
+			}
 		} else if track.TrackGainDB != nil {
 			v := *track.TrackGainDB
 			res.TrackGainDB = &v
@@ -412,7 +418,7 @@ func (e *Extractor) AnalyzeAudio(ctx context.Context, targetPath string, duratio
 		"-protocol_whitelist", "file",
 		"-i", "file:"+cleanPath,
 		"-vn", "-sn", "-dn",
-		"-af", "ebur128=framelog=verbose",
+		"-af", "ebur128=framelog=info",
 		"-f", "null",
 		"-",
 	)
@@ -490,15 +496,16 @@ func ParseEbur128Verbose(stderr []byte, durationSec float64) (AcousticAnalysis, 
 	outroSec := 4.0
 
 	if len(frames) >= 4 && totalDur > 0 {
-		// Threshold for audible music start/end relative to track loudness (never higher than -32 LUFS).
-		inThresh := math.Max(-44.0, math.Min(-32.0, lufs-22.0))
-		outThresh := math.Max(-42.0, math.Min(-30.0, lufs-20.0))
-		bodyThresh := math.Max(-32.0, lufs-5.0)
+		// Thresholds tuned to trim BOTH digital silence AND inaudible fadeout/reverb tails
+		// so Liquidsoap cross() always overlaps real audible music with zero dead gap.
+		inThresh := math.Max(-40.0, math.Min(-30.0, lufs-20.0))
+		outThresh := math.Max(-36.0, math.Min(-22.0, lufs-14.0))
+		bodyThresh := math.Max(-30.0, lufs-5.0)
 
-		// Find cue-in: first frame crossing inThresh, stepped back 0.15s for attack preservation.
+		// Find cue-in: first frame crossing inThresh, stepped back 0.12s for clean transient attack.
 		for _, f := range frames {
 			if f.mLU >= inThresh {
-				cueIn = math.Max(0, f.tSec-0.15)
+				cueIn = math.Max(0, f.tSec-0.12)
 				break
 			}
 		}
@@ -506,10 +513,10 @@ func ParseEbur128Verbose(stderr []byte, durationSec float64) (AcousticAnalysis, 
 			cueIn = 0
 		}
 
-		// Find cue-out: last frame above outThresh, stepped forward 0.25s for natural tail.
+		// Find cue-out: last frame above outThresh, stepped forward 0.20s for natural tail.
 		for i := len(frames) - 1; i >= 0; i-- {
 			if frames[i].mLU >= outThresh {
-				cueOut = math.Min(totalDur, frames[i].tSec+0.25)
+				cueOut = math.Min(totalDur, frames[i].tSec+0.20)
 				break
 			}
 		}
@@ -547,6 +554,7 @@ func ParseEbur128Verbose(stderr []byte, durationSec float64) (AcousticAnalysis, 
 		IntroSec:       introSec,
 		OutroSec:       outroSec,
 		Energy:         energy,
+		FramesParsed:   len(frames),
 	}, true
 }
 

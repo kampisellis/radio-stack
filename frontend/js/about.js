@@ -22,6 +22,8 @@ export function initAboutModal({ onSelectStation, onVisualizerToggle, onSleepTim
   // Settings form elements
   const setVisualizer = document.getElementById('set-visualizer');
   const setVisualMode = document.getElementById('set-visual-mode');
+  const setFlowSpeed = document.getElementById('set-flow-speed');
+  const setFlowSpeedVal = document.getElementById('set-flow-speed-val');
   const setEdges = document.getElementById('set-edges');
   const setTitleCard = document.getElementById('set-title-card');
   const setCharset = document.getElementById('set-charset');
@@ -253,6 +255,9 @@ export function initAboutModal({ onSelectStation, onVisualizerToggle, onSleepTim
   function syncSettingsInputs(s) {
     if (setVisualizer) setVisualizer.checked = s.visualizer;
     if (setVisualMode) setVisualMode.value = s.visualMode || 'auto';
+    const spd = typeof s.flowSpeed === 'number' && Number.isFinite(s.flowSpeed) ? s.flowSpeed : 1.0;
+    if (setFlowSpeed) setFlowSpeed.value = String(spd);
+    if (setFlowSpeedVal) setFlowSpeedVal.textContent = `${spd.toFixed(2)}x`;
     if (setEdges) setEdges.checked = s.asciiContours;
     if (setTitleCard) setTitleCard.checked = s.titleCard;
     if (setCharset && document.activeElement !== setCharset) setCharset.value = s.customCharset || '';
@@ -278,6 +283,15 @@ export function initAboutModal({ onSelectStation, onVisualizerToggle, onSleepTim
     setVisualMode.addEventListener('change', () => {
       updateSettings({ visualMode: setVisualMode.value });
     });
+  }
+  if (setFlowSpeed) {
+    const handleFlowChange = () => {
+      const val = Math.round(Math.max(0.4, Math.min(1.8, Number(setFlowSpeed.value) || 1.0)) * 20) / 20;
+      if (setFlowSpeedVal) setFlowSpeedVal.textContent = `${val.toFixed(2)}x`;
+      updateSettings({ flowSpeed: val });
+    };
+    setFlowSpeed.addEventListener('input', handleFlowChange);
+    setFlowSpeed.addEventListener('change', handleFlowChange);
   }
   if (setEdges) {
     setEdges.addEventListener('change', () => updateSettings({ asciiContours: setEdges.checked }));

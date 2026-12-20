@@ -1,6 +1,18 @@
 [
   {
     "date": "2026-12-20",
+    "version": "v0.7.1",
+    "title": "Hypnotic Bass Visuals, True Flow Speed, Mobile ASCII Titles, Auto-DJ Overlap & PWA Install",
+    "entries": [
+      "Decoupled Flow Speed from render FPS: Butterchurn motion speed now scales smoothly via elapsedTime while holding steady 30+ FPS on PC and mobile; exposed flow_speed directly in [ SETTINGS ].",
+      "Refocused audio reactivity strictly on sub-bass/kick (35–130 Hz) with smooth envelopes and low-pass analysis shaping, eliminating nervous high-frequency flashing and strobing.",
+      "Embedded track titles directly inside the GPU ASCII visualization on mobile (390×844) with responsive vertical/horizontal safe framing, and sharpened ASCII cell size to 12–12.5px across all 6 stations.",
+      "Fixed Smart Auto-DJ silence/cue-out detection (ffmpeg ebur128=framelog=info + analysis_version v2 backfill), IEEE-754 -nan safe Liquidsoap 2.4.4 cross() blending, prefetch=2, and asymmetric DJ equal-power overlaps for zero-gap transitions.",
+      "Upgraded Chrome PWA installability (network pass-through SW navigation handler + application/manifest+json) and added a discreet dismissible install announcement banner for Desktop Chrome/Edge, Android Chrome, and iOS Safari."
+    ]
+  },
+  {
+    "date": "2026-12-20",
     "version": "v0.7.0",
     "title": "Smart Auto-DJ, Cicada Branding, Chrome PWA, Mobile Lock-Screen Audio & Party [SYNC]",
     "entries": [
