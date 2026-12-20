@@ -325,7 +325,10 @@ export function initAboutModal({ onSelectStation, onVisualizerToggle, onSleepTim
     setZenMode.addEventListener('change', () => updateSettings({ zenMode: setZenMode.checked }));
   }
   if (setZenDelay) {
-    setZenDelay.addEventListener('change', () => updateSettings({ zenDelay: Number(setZenDelay.value) }));
+    setZenDelay.addEventListener('change', () => {
+      const raw = setZenDelay.value.trim();
+      updateSettings({ zenDelay: raw === '' ? 60 : Number(raw) });
+    });
   }
   if (setSleepTimer) {
     setSleepTimer.addEventListener('change', () => {

@@ -1,9 +1,21 @@
-/* zen.js — idle auto-fade controller with pre-Zen uncanny text drift & magnetic return (2-300s, default 30s, off on touch) */
+/* zen.js — idle auto-fade controller with pre-Zen uncanny text drift & slow return (default 60s: 20s drift, 60s fade-out, 0=OFF, off on touch) */
 
-const DRIFT_DURATION_MS = 7500;
-const UNWRAP_AFTER_MS = 3900;
+const DEFAULT_DELAY_SEC = 60;
+const UNWRAP_AFTER_MS = 4900;
 const MAX_DRIFT_CHARS = 400;
 const DRIFT_VARIANTS = 16;
+
+function computePhaseTimingsMs(totalDelaySec) {
+  const totalMs = Math.max(2, Math.min(300, Math.round(totalDelaySec))) * 1000;
+  // Default 60s -> drift starts at 20s (1/3), holds ~30s after ~10s tilt, slow Zen fade-out at 60s.
+  // Scales proportionally for custom values (e.g. 30s -> 10s/30s, 120s -> 40s/120s) with safe 1s floors.
+  const driftStartMs = Math.max(1000, Math.min(totalMs - 1000, Math.round(totalMs / 3)));
+  return {
+    totalMs,
+    driftStartMs,
+    phase2DelayMs: totalMs - driftStartMs,
+  };
+}
 
 const SKIP_TAGS = new Set([
   'INPUT',
@@ -34,7 +46,7 @@ const SKIP_IDS = new Set([
 
 export function createZenController({ isBlocked }) {
   let enabled = false;
-  let delaySec = 30;
+  let delaySec = DEFAULT_DELAY_SEC;
   let idleTimer = null;
   let phase2Timer = null;
   let unwrapTimer = null;
@@ -374,16 +386,29 @@ export function createZenController({ isBlocked }) {
     return true;
   }
 
-  function startPhase1Drift() {
+  function enterZenPhase2() {
+    if (canEnterZen()) {
+      zenActive = true;
+      document.body.classList.add('zen-active');
+    } else {
+      exitZen();
+      if (enabled && delaySec > 0) armTimer();
+    }
+  }
+
+  function startPhase1Drift(phase2DelayMs) {
     if (!canEnterZen()) {
       if (enabled && delaySec > 0) armTimer();
       return;
     }
 
-    // Respect prefers-reduced-motion: skip uncanny character drift and fade cleanly to Zen
+    // Respect prefers-reduced-motion: skip uncanny character drift and fade cleanly to Zen at full delaySec
     if (prefersReducedMotion()) {
-      zenActive = true;
-      document.body.classList.add('zen-active');
+      clearPhase2Timer();
+      phase2Timer = window.setTimeout(() => {
+        phase2Timer = null;
+        enterZenPhase2();
+      }, phase2DelayMs);
       return;
     }
 
@@ -391,8 +416,9 @@ export function createZenController({ isBlocked }) {
     clearPhase2Timer();
     cancelDriftFrames();
 
-    const wasAlreadyWrapped = isWrapped;
+    const wasAlreadyWrapped = isWrapped && document.querySelector('.drift-ch') !== null;
     if (!wasAlreadyWrapped) {
+      isWrapped = false;
       wrapVisibleText();
     }
 
@@ -418,31 +444,50 @@ export function createZenController({ isBlocked }) {
       });
     }
 
-    // Phase 2: transition smoothly into Zen fade-out after ~7.5s of subtle drift
+    // Phase 2: after ~10s drift + ~30s tilted hold (40s total on default 60s), fade smoothly into Zen Mode
     phase2Timer = window.setTimeout(() => {
       phase2Timer = null;
       if (!driftActive) return;
-      if (canEnterZen()) {
-        zenActive = true;
-        document.body.classList.add('zen-active');
-      } else {
-        exitZen();
-        if (enabled && delaySec > 0) armTimer();
-      }
-    }, DRIFT_DURATION_MS);
+      enterZenPhase2();
+    }, phase2DelayMs);
   }
 
   function armTimer() {
     clearIdleTimer();
     if (!enabled || delaySec <= 0) return;
-    const ms = Math.max(2, Math.min(300, Math.round(delaySec))) * 1000;
+    const { totalMs, driftStartMs, phase2DelayMs } = computePhaseTimingsMs(delaySec);
+    if (prefersReducedMotion()) {
+      idleTimer = window.setTimeout(() => {
+        idleTimer = null;
+        enterZenPhase2();
+      }, totalMs);
+      return;
+    }
     idleTimer = window.setTimeout(() => {
       idleTimer = null;
-      startPhase1Drift();
-    }, ms);
+      startPhase1Drift(phase2DelayMs);
+    }, driftStartMs);
   }
 
-  function handleActivity() {
+  function isZenShortcutEvent(ev) {
+    if (!ev || ev.type !== 'keydown') return false;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.repeat) return false;
+    if ((ev.key || '').toLowerCase() !== 'z') return false;
+    const active = document.activeElement;
+    if (active) {
+      const tag = active.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable) {
+        return false;
+      }
+    }
+    if (isBlocked && isBlocked()) return false;
+    return true;
+  }
+
+  function handleActivity(ev) {
+    if (isZenShortcutEvent(ev)) {
+      return;
+    }
     if (zenActive && performance.now() < manualLockUntilMs) {
       return;
     }
@@ -474,7 +519,7 @@ export function createZenController({ isBlocked }) {
       if (Number.isFinite(rawDelay) && rawDelay <= 0) {
         delaySec = 0;
       } else {
-        delaySec = Math.max(2, Math.min(300, Math.round(Number.isFinite(rawDelay) ? rawDelay : 30)));
+        delaySec = Math.max(2, Math.min(300, Math.round(Number.isFinite(rawDelay) ? rawDelay : DEFAULT_DELAY_SEC)));
       }
       if (!enabled || delaySec <= 0) {
         clearIdleTimer();

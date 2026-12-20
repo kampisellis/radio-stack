@@ -483,12 +483,13 @@
                 <span class="retro-toggle-label" data-on="[ ON ]" data-off="[ OFF ]"></span>
               </label>
               <label class="setting-row">
-                <span class="setting-name">idle delay (seconds) :</span>
-                <input type="number" id="set-zen-delay" min="2" max="300" step="1" value="30" />
+                <span class="setting-name">idle delay (seconds, 0=OFF) :</span>
+                <input type="number" id="set-zen-delay" min="0" max="300" step="1" value="60" />
               </label>
               <p class="setting-note">
-                Fades out floating panels and chrome after inactivity while keeping the bottom player bar visible.
-                Move the mouse or press any key to restore immediately. Off by default on touch devices.
+                Subtly drifts UI text after 20s idle, then slowly fades out floating panels at 60s while keeping the
+                bottom player bar visible (0 disables both). Move the mouse or press any key to glide smoothly back.
+                Press Z for instant Zen Mode. Off by default on touch devices.
               </p>
             </div>
 

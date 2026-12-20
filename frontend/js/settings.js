@@ -1,7 +1,8 @@
 /* settings.js — persisted user preferences + device capability detection */
 
-const SETTINGS_KEY = 'radio_settings_v7';
-const LEGACY_KEYS = ['radio_settings_v6', 'radio_settings_v5', 'radio_settings_v4'];
+const SETTINGS_KEY = 'radio_settings_v8';
+const LEGACY_KEYS = ['radio_settings_v7', 'radio_settings_v6', 'radio_settings_v5', 'radio_settings_v4'];
+const LEGACY_DEFAULT_ZEN_DELAY = 30;
 const STALE_KEYS = ['radio_preset_lock', 'radio_locked_preset', 'radio_viz_engine'];
 const VALID_VISUAL_MODES = new Set(['auto', 'ascii', 'hybrid', 'fluid']);
 
@@ -36,7 +37,7 @@ export function getDefaultSettings() {
     panelHearts: true,
     panelCover: true,
     zenMode: !touch,
-    zenDelay: 30,
+    zenDelay: 60,
     metadataDelay: 4.5,
     volume: 0.8,
   };
@@ -78,6 +79,14 @@ function sanitizeAsciiResolution(rawVal) {
   return Math.round(Math.min(32, Math.max(6, n)) * 2) / 2;
 }
 
+function sanitizeZenDelay(rawVal, fallback) {
+  if (rawVal === null || rawVal === undefined || rawVal === '') return fallback;
+  const n = Number(rawVal);
+  if (!Number.isFinite(n)) return fallback;
+  if (n <= 0) return 0;
+  return Math.round(Math.min(300, Math.max(2, n)));
+}
+
 function sanitizeSettings(raw) {
   const defaults = getDefaultSettings();
   if (!raw || typeof raw !== 'object') return defaults;
@@ -109,7 +118,7 @@ function sanitizeSettings(raw) {
     panelHearts: typeof raw.panelHearts === 'boolean' ? raw.panelHearts : defaults.panelHearts,
     panelCover: typeof raw.panelCover === 'boolean' ? raw.panelCover : defaults.panelCover,
     zenMode: typeof raw.zenMode === 'boolean' ? raw.zenMode : defaults.zenMode,
-    zenDelay: Math.round(clamp(raw.zenDelay, 2, 300, defaults.zenDelay)),
+    zenDelay: sanitizeZenDelay(raw.zenDelay, defaults.zenDelay),
     metadataDelay: Math.round(clamp(raw.metadataDelay, 0, 15, defaults.metadataDelay) * 2) / 2,
     volume: clamp(raw.volume, 0, 1, defaults.volume),
   };
@@ -137,7 +146,7 @@ function loadSettings() {
       const clean = sanitizeSettings(parsed);
       return clean;
     }
-    // Migrate v6/v5/v4 preferences cleanly into v7 while dropping stale/broken keys
+    // Migrate v7/v6/v5/v4 preferences cleanly into v8 (upgrading old default zenDelay 30s -> 60s)
     for (const key of LEGACY_KEYS) {
       const legacyRaw = window.localStorage.getItem(key);
       if (legacyRaw) {
@@ -145,6 +154,9 @@ function loadSettings() {
           const legacy = JSON.parse(legacyRaw);
           if (legacy && typeof legacy === 'object') {
             const migrated = sanitizeSettings(legacy);
+            if (Number(legacy.zenDelay) === LEGACY_DEFAULT_ZEN_DELAY) {
+              migrated.zenDelay = getDefaultSettings().zenDelay;
+            }
             persistSettings(migrated);
             return migrated;
           }

@@ -1,11 +1,20 @@
-/* zen.css — pre-Zen uncanny idle text drift + smooth auto-fade of UI chrome (Zen Mode); keeps footer #trackbar visible */
+/* zen.css — pre-Zen uncanny idle text drift + slow auto-fade of UI chrome (Zen Mode); keeps footer #trackbar visible */
 
-#channel-selector,
-#top-actions,
-#panels-wrapper,
-#bottom-status-bar,
-#cover-container {
-  transition: opacity 0.25s ease;
+body #channel-selector,
+body #top-actions,
+body #panels-wrapper,
+body #bottom-status-bar,
+body #cover-container,
+body #install-banner {
+  transition: opacity 1.05s ease-out;
+}
+
+body #panels-wrapper {
+  transition: top 0.2s ease, opacity 1.05s ease-out;
+}
+
+body #cover-container {
+  transition: transform 0.16s ease, filter 0.16s ease, opacity 1.05s ease-out;
 }
 
 body.zen-active {
@@ -16,10 +25,11 @@ body.zen-active #channel-selector,
 body.zen-active #top-actions,
 body.zen-active #panels-wrapper,
 body.zen-active #bottom-status-bar,
-body.zen-active #cover-container {
+body.zen-active #cover-container,
+body.zen-active #install-banner {
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.85s ease;
+  transition: opacity 3.2s ease-in-out;
 }
 
 body.zen-active #edge-vignette {
@@ -51,88 +61,88 @@ body.zen-active #channel-selector > * {
   will-change: transform;
 }
 
-/* Slow, magnetic return transitions (2.6s-3.5s + 0s-0.30s stagger, max 3.80s) when body.zen-drift is removed */
-.drift-ch.dc-0 { transition: transform 2.7s cubic-bezier(0.22, 1, 0.36, 1) 0.04s; }
-.drift-ch.dc-1 { transition: transform 3.0s cubic-bezier(0.22, 1, 0.36, 1) 0.12s; }
-.drift-ch.dc-2 { transition: transform 3.2s cubic-bezier(0.22, 1, 0.36, 1) 0.08s; }
-.drift-ch.dc-3 { transition: transform 3.4s cubic-bezier(0.22, 1, 0.36, 1) 0.22s; }
-.drift-ch.dc-4 { transition: transform 2.6s cubic-bezier(0.22, 1, 0.36, 1) 0.0s; }
-.drift-ch.dc-5 { transition: transform 3.5s cubic-bezier(0.22, 1, 0.36, 1) 0.18s; }
-.drift-ch.dc-6 { transition: transform 2.9s cubic-bezier(0.22, 1, 0.36, 1) 0.26s; }
-.drift-ch.dc-7 { transition: transform 2.8s cubic-bezier(0.22, 1, 0.36, 1) 0.05s; }
-.drift-ch.dc-8 { transition: transform 3.5s cubic-bezier(0.22, 1, 0.36, 1) 0.30s; }
-.drift-ch.dc-9 { transition: transform 2.7s cubic-bezier(0.22, 1, 0.36, 1) 0.10s; }
-.drift-ch.dc-10 { transition: transform 3.3s cubic-bezier(0.22, 1, 0.36, 1) 0.16s; }
-.drift-ch.dc-11 { transition: transform 3.1s cubic-bezier(0.22, 1, 0.36, 1) 0.24s; }
-.drift-ch.dc-12 { transition: transform 2.9s cubic-bezier(0.22, 1, 0.36, 1) 0.02s; }
-.drift-ch.dc-13 { transition: transform 2.8s cubic-bezier(0.22, 1, 0.36, 1) 0.14s; }
-.drift-ch.dc-14 { transition: transform 3.4s cubic-bezier(0.22, 1, 0.36, 1) 0.28s; }
-.drift-ch.dc-15 { transition: transform 3.5s cubic-bezier(0.22, 1, 0.36, 1) 0.20s; }
+/* Slow, visible return transitions (3.2s-4.4s + 0s-0.35s stagger, max 4.72s) when body.zen-drift is removed */
+.drift-ch.dc-0 { transition: transform 3.3s cubic-bezier(0.22, 1, 0.36, 1) 0.04s; }
+.drift-ch.dc-1 { transition: transform 3.7s cubic-bezier(0.22, 1, 0.36, 1) 0.14s; }
+.drift-ch.dc-2 { transition: transform 3.9s cubic-bezier(0.22, 1, 0.36, 1) 0.08s; }
+.drift-ch.dc-3 { transition: transform 4.2s cubic-bezier(0.22, 1, 0.36, 1) 0.24s; }
+.drift-ch.dc-4 { transition: transform 3.2s cubic-bezier(0.22, 1, 0.36, 1) 0s; }
+.drift-ch.dc-5 { transition: transform 4.3s cubic-bezier(0.22, 1, 0.36, 1) 0.2s; }
+.drift-ch.dc-6 { transition: transform 3.6s cubic-bezier(0.22, 1, 0.36, 1) 0.28s; }
+.drift-ch.dc-7 { transition: transform 3.5s cubic-bezier(0.22, 1, 0.36, 1) 0.06s; }
+.drift-ch.dc-8 { transition: transform 4.4s cubic-bezier(0.22, 1, 0.36, 1) 0.32s; }
+.drift-ch.dc-9 { transition: transform 3.4s cubic-bezier(0.22, 1, 0.36, 1) 0.1s; }
+.drift-ch.dc-10 { transition: transform 4.1s cubic-bezier(0.22, 1, 0.36, 1) 0.18s; }
+.drift-ch.dc-11 { transition: transform 3.8s cubic-bezier(0.22, 1, 0.36, 1) 0.26s; }
+.drift-ch.dc-12 { transition: transform 3.6s cubic-bezier(0.22, 1, 0.36, 1) 0.02s; }
+.drift-ch.dc-13 { transition: transform 3.5s cubic-bezier(0.22, 1, 0.36, 1) 0.16s; }
+.drift-ch.dc-14 { transition: transform 4.2s cubic-bezier(0.22, 1, 0.36, 1) 0.35s; }
+.drift-ch.dc-15 { transition: transform 4.4s cubic-bezier(0.22, 1, 0.36, 1) 0.22s; }
 
-/* Barely-perceptible organic drift targets (+-0.6deg to +-3.5deg, +-0.4px to +-1.2px, 5.6s-8.5s ease-in-out) */
+/* Barely-perceptible organic drift targets (+-0.35deg to +-1.9deg, +-0.25px to +-0.75px, 9.0s-11.0s ease-in-out + 0s-1.6s delay) */
 body.zen-drift .drift-ch.dc-0 {
-  transform: translate3d(0.4px, -0.5px, 0) rotate(0.6deg);
-  transition: transform 6.2s ease-in-out 0.1s;
+  transform: translate3d(0.25px, -0.3px, 0) rotate(0.35deg);
+  transition: transform 9.2s ease-in-out 0.15s;
 }
 body.zen-drift .drift-ch.dc-1 {
-  transform: translate3d(-0.6px, 0.8px, 0) rotate(-1.6deg);
-  transition: transform 7.1s ease-in-out 0s;
+  transform: translate3d(-0.4px, 0.5px, 0) rotate(-0.95deg);
+  transition: transform 10.1s ease-in-out 0s;
 }
 body.zen-drift .drift-ch.dc-2 {
-  transform: translate3d(0.9px, -0.7px, 0) rotate(2.3deg);
-  transition: transform 6.8s ease-in-out 0.45s;
+  transform: translate3d(0.55px, -0.45px, 0) rotate(1.25deg);
+  transition: transform 9.8s ease-in-out 0.4s;
 }
 body.zen-drift .drift-ch.dc-3 {
-  transform: translate3d(-0.5px, -0.9px, 0) rotate(-2.9deg);
-  transition: transform 7.9s ease-in-out 0.9s;
+  transform: translate3d(-0.35px, -0.6px, 0) rotate(-1.65deg);
+  transition: transform 10.6s ease-in-out 0.75s;
 }
 body.zen-drift .drift-ch.dc-4 {
-  transform: translate3d(0.4px, 0.4px, 0) rotate(-0.6deg);
-  transition: transform 5.8s ease-in-out 1.3s;
+  transform: translate3d(0.25px, 0.25px, 0) rotate(-0.35deg);
+  transition: transform 9.0s ease-in-out 1.1s;
 }
 body.zen-drift .drift-ch.dc-5 {
-  transform: translate3d(-1.1px, 0.6px, 0) rotate(3.2deg);
-  transition: transform 8.2s ease-in-out 0.25s;
+  transform: translate3d(-0.7px, 0.4px, 0) rotate(1.8deg);
+  transition: transform 10.8s ease-in-out 0.25s;
 }
 body.zen-drift .drift-ch.dc-6 {
-  transform: translate3d(0.7px, 1.0px, 0) rotate(-1.9deg);
-  transition: transform 6.4s ease-in-out 1.6s;
+  transform: translate3d(0.45px, 0.65px, 0) rotate(-1.15deg);
+  transition: transform 9.6s ease-in-out 1.3s;
 }
 body.zen-drift .drift-ch.dc-7 {
-  transform: translate3d(-0.8px, -0.6px, 0) rotate(1.4deg);
-  transition: transform 5.6s ease-in-out 0.6s;
+  transform: translate3d(-0.5px, -0.35px, 0) rotate(0.85deg);
+  transition: transform 9.3s ease-in-out 0.5s;
 }
 body.zen-drift .drift-ch.dc-8 {
-  transform: translate3d(1.2px, -0.8px, 0) rotate(-3.4deg);
-  transition: transform 8.5s ease-in-out 0.15s;
+  transform: translate3d(0.75px, -0.55px, 0) rotate(-1.9deg);
+  transition: transform 11.0s ease-in-out 0.1s;
 }
 body.zen-drift .drift-ch.dc-9 {
-  transform: translate3d(-0.4px, 0.5px, 0) rotate(0.7deg);
-  transition: transform 6.0s ease-in-out 1.85s;
+  transform: translate3d(-0.25px, 0.3px, 0) rotate(0.4deg);
+  transition: transform 9.1s ease-in-out 1.45s;
 }
 body.zen-drift .drift-ch.dc-10 {
-  transform: translate3d(0.8px, 0.9px, 0) rotate(2.7deg);
-  transition: transform 7.5s ease-in-out 0.75s;
+  transform: translate3d(0.5px, 0.55px, 0) rotate(1.4deg);
+  transition: transform 10.4s ease-in-out 0.65s;
 }
 body.zen-drift .drift-ch.dc-11 {
-  transform: translate3d(-1.0px, -1.1px, 0) rotate(-2.4deg);
-  transition: transform 7.3s ease-in-out 1.15s;
+  transform: translate3d(-0.65px, -0.7px, 0) rotate(-1.35deg);
+  transition: transform 10.2s ease-in-out 0.95s;
 }
 body.zen-drift .drift-ch.dc-12 {
-  transform: translate3d(0.6px, -1.2px, 0) rotate(1.8deg);
-  transition: transform 6.6s ease-in-out 0.35s;
+  transform: translate3d(0.4px, -0.75px, 0) rotate(1.05deg);
+  transition: transform 9.7s ease-in-out 0.3s;
 }
 body.zen-drift .drift-ch.dc-13 {
-  transform: translate3d(-0.9px, 0.7px, 0) rotate(-1.3deg);
-  transition: transform 5.9s ease-in-out 2.05s;
+  transform: translate3d(-0.6px, 0.45px, 0) rotate(-0.75deg);
+  transition: transform 9.4s ease-in-out 1.2s;
 }
 body.zen-drift .drift-ch.dc-14 {
-  transform: translate3d(1.0px, 0.5px, 0) rotate(-3.1deg);
-  transition: transform 8.0s ease-in-out 0.5s;
+  transform: translate3d(0.65px, 0.35px, 0) rotate(-1.75deg);
+  transition: transform 10.7s ease-in-out 0.55s;
 }
 body.zen-drift .drift-ch.dc-15 {
-  transform: translate3d(-0.7px, -0.8px, 0) rotate(3.5deg);
-  transition: transform 8.4s ease-in-out 2.2s;
+  transform: translate3d(-0.45px, -0.5px, 0) rotate(1.85deg);
+  transition: transform 10.9s ease-in-out 1.6s;
 }
 
 @media (prefers-reduced-motion: reduce) {

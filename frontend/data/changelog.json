@@ -1,6 +1,16 @@
 [
   {
     "date": "2026-12-20",
+    "version": "v0.7.6",
+    "title": "Refined Pre-Zen Drift Cadence, Subtler Angles & Slow Zen Fade-Out",
+    "entries": [
+      "Re-timed the Pre-Zen uncanny idle text drift cadence (default zenDelay upgraded from 30s to 60s with clean localStorage v7->v8 migration, proportional custom-delay scaling, and explicit 0=OFF support): UI stays untouched for 20s, gently drifts over ~10s (9.0-11.0s ease-in-out + 0-1.6s async stagger), holds calmly tilted until 60s, then fades floating UI panels smoothly into Zen Mode over 3.2s ease-in-out.",
+      "Tightened the 16 static GPU-composited drift classes (.dc-0..dc-15) to subtler, barely perceptible angles (+-0.35deg to +-1.9deg max, mostly +-0.7deg to +-1.4deg) and offsets (+-0.25px to +-0.75px).",
+      "Slowed wake recovery so floating panels glide back in over 1.05s ease-out while characters visibly straighten back to 0deg/0px over 3.2-4.4s (cubic-bezier(0.22, 1, 0.36, 1) + 0-0.35s stagger) before cleanly unwrapping back to native text nodes at 4.9s."
+    ]
+  },
+  {
+    "date": "2026-12-20",
     "version": "v0.7.5",
     "title": "Refined Sub-Bass Pulse & Pre-Zen Uncanny Idle Text Drift",
     "entries": [
