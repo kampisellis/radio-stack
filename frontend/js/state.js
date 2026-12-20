@@ -169,6 +169,8 @@ export function hydrateState(payload) {
     const saved = getSavedStationSlug();
     if (saved && state.stationsBySlug.has(saved)) {
       state.currentSlug = saved;
+    } else if (state.stationsBySlug.has('groove')) {
+      state.currentSlug = 'groove';
     } else if (state.stations.length > 0) {
       state.currentSlug = state.stations[0].slug;
     }
@@ -303,21 +305,89 @@ export function postReport({ station, reason, suggested_station, note }) {
   });
 }
 
+const TITLE_TRACK_NUM_RE = /^\s*\d{1,2}\s*(?:[.)]\s+|\s+-\s+)/;
+
+function splitDashPair(text) {
+  for (const sep of [' - ', ' – ', ' — ']) {
+    const idx = text.indexOf(sep);
+    if (idx > 0) {
+      const left = text.slice(0, idx).trim();
+      const right = text.slice(idx + sep.length).trim();
+      if (left && right) return [left, right];
+    }
+  }
+  return null;
+}
+
+function normKey(s) {
+  return String(s || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+/**
+ * Normalizes and deduplicates track Artist & Title so UI never shows 3 fields
+ * (no album injected into track display) or duplicated "Artist - Artist - Title".
+ */
+export function normalizeTrackParts(np) {
+  if (!np || typeof np !== 'object') {
+    return { artist: '', title: '' };
+  }
+  let artist = typeof np.artist === 'string' ? np.artist.trim().replace(/\s+/g, ' ') : '';
+  let title = typeof np.title === 'string' ? np.title.trim().replace(/\s+/g, ' ') : '';
+
+  if (title) {
+    const stripped = title.replace(TITLE_TRACK_NUM_RE, '').trim();
+    if (stripped) title = stripped;
+  }
+
+  let isUnknownArtist = !artist || /^unknown(\s+artist)?$/i.test(artist);
+
+  if (isUnknownArtist && title) {
+    const pair = splitDashPair(title);
+    if (pair) {
+      artist = pair[0];
+      title = pair[1];
+      isUnknownArtist = false;
+    }
+  }
+
+  if (!isUnknownArtist && title) {
+    const artistKey = normKey(artist);
+    for (let pass = 0; pass < 2; pass++) {
+      const pair = splitDashPair(title);
+      if (!pair) break;
+      if (normKey(pair[0]) === artistKey) {
+        title = pair[1];
+        continue;
+      }
+      break;
+    }
+    const stripped = title.replace(TITLE_TRACK_NUM_RE, '').trim();
+    if (stripped) title = stripped;
+  }
+
+  return {
+    artist: isUnknownArtist ? '' : artist,
+    title,
+  };
+}
+
 export function formatTrackDisplay(np) {
-  if (!np || (!np.artist && !np.title)) {
+  const { artist, title } = normalizeTrackParts(np);
+  if (!artist && !title) {
     return 'Waiting for signal...';
   }
-  const parts = [];
-  if (np.artist) parts.push(np.artist);
-  if (np.album) parts.push(np.album);
-  if (np.title) parts.push(np.title);
-  return parts.join(' - ');
+  if (artist && title) return `${artist} - ${title}`;
+  return title || artist;
 }
 
 export function formatTrackShort(np) {
-  if (!np || (!np.artist && !np.title)) return '';
-  if (np.artist && np.title) return `${np.artist} - ${np.title}`;
-  return np.title || np.artist;
+  const { artist, title } = normalizeTrackParts(np);
+  if (!artist && !title) return '';
+  if (artist && title) return `${artist} - ${title}`;
+  return title || artist;
 }
 
 export function formatTimeHHMM(isoString) {

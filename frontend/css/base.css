@@ -1,10 +1,10 @@
 /* base.css — theme tokens, reset, typography, scrollbars */
 
 :root {
-  --theme-color: #ff2a2a;
-  --bg-color: #000000;
-  --menu-bg: #1a0000;
-  --menu-text: #ff2a2a;
+  --theme-color: #f0d000;
+  --bg-color: #000a06;
+  --menu-bg: #002414;
+  --menu-text: #f0d000;
   --panel-bg: rgba(0, 0, 0, 0.78);
   --panel-bg-strong: rgba(0, 0, 0, 0.92);
   --trackbar-h: 44px;

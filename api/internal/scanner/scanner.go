@@ -197,7 +197,8 @@ func (s *Scanner) ScanStation(ctx context.Context, stationSlug string) error {
 		return err
 	}
 
-	// Enqueue background cover + duration extraction for newly added or updated tracks.
+	// Enqueue background cover + duration + acoustic Auto-DJ extraction for newly added/updated tracks,
+	// plus a bounded backfill batch for pre-existing library tracks missing acoustic analysis.
 	if s.extractor != nil {
 		enqueue := func(tracks []store.Track) {
 			for _, tr := range tracks {
@@ -211,7 +212,19 @@ func (s *Scanner) ScanStation(ctx context.Context, stationSlug string) error {
 							Title:  res.Title,
 							Album:  res.Album,
 						}, fallback)
-						_ = s.store.UpdateTrackEnrichment(
+						var analysis *store.TrackAnalysis
+						if res.CueInSec != nil || res.CueOutSec != nil || res.Energy != nil || res.BPM != nil || res.CamelotKey != "" {
+							analysis = &store.TrackAnalysis{
+								CueInSec:   res.CueInSec,
+								CueOutSec:  res.CueOutSec,
+								IntroSec:   res.IntroSec,
+								OutroSec:   res.OutroSec,
+								Energy:     res.Energy,
+								BPM:        res.BPM,
+								CamelotKey: res.CamelotKey,
+							}
+						}
+						_ = s.store.UpdateTrackEnrichmentWithAnalysis(
 							context.Background(),
 							res.TrackID,
 							merged.Artist,
@@ -220,6 +233,7 @@ func (s *Scanner) ScanStation(ctx context.Context, stationSlug string) error {
 							res.DurationSec,
 							res.CoverHash,
 							res.TrackGainDB,
+							analysis,
 						)
 					},
 				})
@@ -227,6 +241,12 @@ func (s *Scanner) ScanStation(ctx context.Context, stationSlug string) error {
 		}
 		enqueue(syncRes.Added)
 		enqueue(syncRes.Updated)
+
+		// Safe bounded background backfill (up to 32 tracks/station per scan cycle)
+		// so existing libraries populate cue-in/cue-out/energy/BPM without CPU spikes.
+		if backfill, err := s.store.ListUnanalyzedTracks(ctx, stationSlug, 32); err == nil && len(backfill) > 0 {
+			enqueue(backfill)
+		}
 	}
 
 	return nil

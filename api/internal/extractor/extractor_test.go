@@ -357,3 +357,58 @@ func TestParseEbur128Output(t *testing.T) {
 		t.Fatal("expected ok=false for missing ebur128 summary")
 	}
 }
+
+func TestParseEbur128VerboseAnalysis(t *testing.T) {
+	// Synthetic verbose ebur128 trace: 1.5s silence -> 2.5s intro -> full body (-14 LUFS) -> 4s outro -> 2s silence.
+	sample := []byte(`
+[Parsed_ebur128_0 @ 0x55] t: 0.5   TARGET:-23 LUFS    M: -68.0 S: -70.0     I: -70.0 LUFS       LRA:  0.0 LU
+[Parsed_ebur128_0 @ 0x55] t: 1.5   TARGET:-23 LUFS    M: -32.0 S: -50.0     I: -45.0 LUFS       LRA:  1.0 LU
+[Parsed_ebur128_0 @ 0x55] t: 4.0   TARGET:-23 LUFS    M: -14.0 S: -18.0     I: -16.0 LUFS       LRA:  5.0 LU
+[Parsed_ebur128_0 @ 0x55] t: 120.0 TARGET:-23 LUFS    M: -13.5 S: -14.0     I: -14.2 LUFS       LRA:  6.0 LU
+[Parsed_ebur128_0 @ 0x55] t: 173.0 TARGET:-23 LUFS    M: -14.5 S: -14.2     I: -14.2 LUFS       LRA:  6.0 LU
+[Parsed_ebur128_0 @ 0x55] t: 175.0 TARGET:-23 LUFS    M: -24.0 S: -18.0     I: -14.2 LUFS       LRA:  6.0 LU
+[Parsed_ebur128_0 @ 0x55] t: 177.5 TARGET:-23 LUFS    M: -33.0 S: -26.0     I: -14.2 LUFS       LRA:  6.0 LU
+[Parsed_ebur128_0 @ 0x55] t: 179.0 TARGET:-23 LUFS    M: -65.0 S: -50.0     I: -14.2 LUFS       LRA:  6.0 LU
+[Parsed_ebur128_0 @ 0x55] Summary:
+  Integrated loudness:
+    I:         -14.2 LUFS
+  Loudness range:
+    LRA:         6.0 LU
+`)
+	an, ok := ParseEbur128Verbose(sample, 180.0)
+	if !ok {
+		t.Fatal("expected ParseEbur128Verbose to succeed")
+	}
+	if an.TrackGainDB != -3.8 {
+		t.Fatalf("expected gain -3.8 dB, got %.2f", an.TrackGainDB)
+	}
+	if an.CueInSec < 1.2 || an.CueInSec > 1.5 {
+		t.Fatalf("expected cue_in near 1.35s, got %.2f", an.CueInSec)
+	}
+	if an.CueOutSec < 177.5 || an.CueOutSec > 178.0 {
+		t.Fatalf("expected cue_out near 177.75s, got %.2f", an.CueOutSec)
+	}
+	if an.IntroSec < 2.0 || an.IntroSec > 3.5 {
+		t.Fatalf("expected intro ~2.65s, got %.2f", an.IntroSec)
+	}
+	if an.OutroSec < 4.0 || an.OutroSec > 6.0 {
+		t.Fatalf("expected outro ~4.75s, got %.2f", an.OutroSec)
+	}
+	if an.Energy < 0.65 || an.Energy > 0.90 {
+		t.Fatalf("expected high energy for -14.2 LUFS track, got %.3f", an.Energy)
+	}
+}
+
+func TestParseFFprobeBPMAndKey(t *testing.T) {
+	raw := []byte(`{"format":{"duration":"210.5","tags":{"ARTIST":"Koxbox","TITLE":"Fuel On","BPM":"138.5","INITIALKEY":"Am"}}}`)
+	res, err := ParseFFprobeOutput(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.BPM == nil || *res.BPM != 138.5 {
+		t.Fatalf("expected BPM 138.5, got %v", res.BPM)
+	}
+	if res.CamelotKey != "8A" {
+		t.Fatalf("expected CamelotKey 8A, got %q", res.CamelotKey)
+	}
+}

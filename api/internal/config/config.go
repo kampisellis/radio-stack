@@ -121,7 +121,7 @@ func (c *Config) NormalizeAndValidate() error {
 		c.StabilityAge = 0
 	}
 	if c.IcecastPollInterval <= 0 {
-		c.IcecastPollInterval = 5 * time.Second
+		c.IcecastPollInterval = 2 * time.Second
 	}
 	if c.NtfyMinInterval <= 0 {
 		c.NtfyMinInterval = 5 * time.Minute

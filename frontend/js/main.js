@@ -1,4 +1,5 @@
-/* main.js — application entrypoint wiring state, SSE, audio, Butterchurn WASM + ASCII visualizer, Zen Mode, Dev Menu, and UI */
+/* main.js — application entrypoint wiring state, SSE, audio, Party [SYNC]/[BEEP], Sleep Timer,
+ * Keyboard Shortcuts, PWA SW/Install, Butterchurn WASM + GPU ASCII visualizer, Zen Mode, Dev Menu & UI */
 
 import { getSettings, subscribeSettings, isTouchDevice } from './settings.js';
 import {
@@ -38,6 +39,19 @@ const channelDropdown = document.getElementById('channel-dropdown');
 const tutorialTooltip = document.getElementById('tutorial-tooltip');
 const partyToggleBtn = document.getElementById('party-toggle');
 
+// Hidden-by-default Party [ SYNC ] menu elements
+const partySyncToggleBtn = document.getElementById('party-sync-toggle');
+const partySyncPanel = document.getElementById('party-sync-panel');
+const partySyncHideBtn = document.getElementById('party-sync-hide');
+const partyCalibReadout = document.getElementById('party-calib-readout');
+const partyCalibSlider = document.getElementById('party-calib-slider');
+const partyBeepToggleBtn = document.getElementById('party-beep-toggle');
+const partyBeepDot = document.getElementById('party-beep-dot');
+const partyBeepLabel = document.getElementById('party-beep-label');
+const partyCopyLinkBtn = document.getElementById('party-copy-link');
+
+const sleepTimerBadge = document.getElementById('sleep-timer-badge');
+
 const splashScreen = document.getElementById('splash-screen');
 const splashTitle = document.getElementById('splash-title');
 const splashText = document.getElementById('splash-text');
@@ -64,11 +78,17 @@ const audioSlot = document.getElementById('audio-slot');
 
 let splashDismissed = false;
 let devMenu = null;
+let partySyncOpen = false;
+let beepPulseTimer = null;
+let partyCopyTimer = null;
+let sleepNoticeTimer = null;
+let deferredInstallPrompt = null;
 
-// Optional deep-link ?party=<slug> (or ?party) arms Party Mode on the splash unlock gesture
+// Optional deep-links: ?party=<slug> (arms Party Mode on splash unlock) or ?station=<slug>
 const urlParams = new URLSearchParams(window.location.search);
 let pendingPartyAutoJoin = urlParams.has('party');
 const requestedPartySlug = (urlParams.get('party') || '').trim().toLowerCase();
+const requestedStationSlug = (urlParams.get('station') || '').trim().toLowerCase();
 const touchDevice = isTouchDevice();
 
 const visualizer = createVisualizer({
@@ -100,7 +120,94 @@ const audio = createAudioEngine({
   onAudioGraphChange: (graph) => {
     visualizer.setAudioGraph(graph);
   },
+  onMediaSessionAction: (action) => {
+    if (action === 'play') {
+      if (party.isActive()) {
+        audio.resumePartyAudioSync();
+      } else {
+        const st = getCurrentStation();
+        if (st) audio.play(st.mount, { withWebAudio: getSettings().visualizer });
+      }
+    } else if (action === 'pause' || action === 'stop') {
+      if (party.isActive()) {
+        exitPartyMode({ resumeNormal: false });
+      } else {
+        audio.pause();
+      }
+    } else if (action === 'nexttrack' || action === 'previoustrack') {
+      stepStation(action === 'nexttrack' ? 1 : -1);
+    }
+  },
 });
+
+function stepStation(delta) {
+  if (!state.stations || state.stations.length === 0) return;
+  const idx = state.stations.findIndex((s) => s.slug === state.currentSlug);
+  const base = idx >= 0 ? idx : 0;
+  const nextIdx = (base + delta + state.stations.length) % state.stations.length;
+  selectStation(state.stations[nextIdx].slug, { userInitiated: true });
+}
+
+function formatCalibLabel(ms) {
+  const n = Math.round(Number(ms) || 0);
+  return `${n > 0 ? '+' : ''}${n} ms`;
+}
+
+function setPartySyncPanelOpen(open) {
+  partySyncOpen = Boolean(open) && party.isActive();
+  if (partySyncPanel) {
+    partySyncPanel.hidden = !partySyncOpen;
+  }
+  if (partySyncToggleBtn) {
+    partySyncToggleBtn.setAttribute('aria-expanded', String(partySyncOpen));
+    partySyncToggleBtn.classList.toggle('sync-open', partySyncOpen);
+  }
+}
+
+function triggerBeepDotPulse() {
+  if (!partyBeepDot) return;
+  partyBeepDot.classList.remove('pulse');
+  // Force reflow-free toggle via rAF
+  window.requestAnimationFrame(() => {
+    if (!partyBeepDot) return;
+    partyBeepDot.classList.add('pulse');
+    if (beepPulseTimer !== null) window.clearTimeout(beepPulseTimer);
+    beepPulseTimer = window.setTimeout(() => {
+      beepPulseTimer = null;
+      if (partyBeepDot) partyBeepDot.classList.remove('pulse');
+    }, 180);
+  });
+}
+
+function renderPartySyncControls(snap) {
+  const isOn = Boolean(snap && snap.active);
+  if (partySyncToggleBtn) {
+    partySyncToggleBtn.hidden = !isOn;
+  }
+  if (!isOn && partySyncOpen) {
+    setPartySyncPanelOpen(false);
+  }
+
+  const calibMs = snap && typeof snap.userCalibMs === 'number' ? snap.userCalibMs : party.getUserCalibMs();
+  if (partyCalibReadout) {
+    partyCalibReadout.textContent = formatCalibLabel(calibMs);
+  }
+  if (partyCalibSlider && document.activeElement !== partyCalibSlider) {
+    partyCalibSlider.value = String(calibMs);
+  }
+
+  const beepOn = Boolean(snap && snap.beepEnabled);
+  if (partyBeepToggleBtn) {
+    partyBeepToggleBtn.setAttribute('aria-pressed', String(beepOn));
+    partyBeepToggleBtn.classList.toggle('beep-active', beepOn);
+  }
+  if (partyBeepLabel) {
+    partyBeepLabel.textContent = beepOn ? '[ BEEP: ON ]' : '[ BEEP ]';
+  }
+  if (partyBeepDot && !beepOn) {
+    partyBeepDot.classList.remove('pulse');
+  }
+}
 
 function renderPartyUI(snap, tel) {
   const isOn = Boolean(snap && snap.active);
@@ -120,6 +227,8 @@ function renderPartyUI(snap, tel) {
       partyToggleBtn.textContent = '[ PARTY: ON ]';
     }
   }
+
+  renderPartySyncControls(snap);
 
   const t = tel || (snap && snap.telemetry) || party.getTelemetry();
   if (devMenu) {
@@ -155,17 +264,23 @@ const party = createPartyController({
   onTelemetry: (tel) => {
     renderPartyUI(party.getStateSnapshot(), tel);
   },
+  onBeepPulse: () => {
+    triggerBeepDotPulse();
+  },
 });
 
 function enterPartyMode(slugOverride) {
   const st = slugOverride ? state.stationsBySlug.get(slugOverride) : getCurrentStation();
   if (!st) return false;
+  // Sync menu stays hidden by default whenever Party Mode activates
+  setPartySyncPanelOpen(false);
   audio.setMount(st.mount);
   // Synchronous call directly inside user click/tap gesture for iOS AudioContext unlock
   return party.enter(st.slug);
 }
 
 function exitPartyMode({ resumeNormal = true } = {}) {
+  setPartySyncPanelOpen(false);
   const withWebAudio = getSettings().visualizer;
   const detachForTouch = touchDevice && !withWebAudio;
   visualizer.setPartyClock(null);
@@ -198,6 +313,8 @@ if (partyToggleBtn) {
           splashScreen.hidden = true;
         }, 300);
       }
+      panels.scrollChatToBottom();
+      panels.scrollHistoryToTop();
     }
     if (party.isActive()) {
       exitPartyMode({ resumeNormal: true });
@@ -206,6 +323,157 @@ if (partyToggleBtn) {
     }
   });
 }
+
+// Wire [ SYNC ] popover controls
+if (partySyncToggleBtn) {
+  partySyncToggleBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    setPartySyncPanelOpen(!partySyncOpen);
+  });
+}
+if (partySyncHideBtn) {
+  partySyncHideBtn.addEventListener('click', () => setPartySyncPanelOpen(false));
+}
+if (partyCalibSlider) {
+  partyCalibSlider.addEventListener('input', () => {
+    party.setUserCalibMs(Number(partyCalibSlider.value));
+  });
+}
+if (partySyncPanel) {
+  partySyncPanel.querySelectorAll('[data-calib-nudge]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const delta = Number(btn.getAttribute('data-calib-nudge')) || 0;
+      party.setUserCalibMs(party.getUserCalibMs() + delta);
+    });
+  });
+  partySyncPanel.querySelectorAll('[data-calib-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const val = Number(btn.getAttribute('data-calib-preset')) || 0;
+      party.setUserCalibMs(val);
+    });
+  });
+}
+if (partyBeepToggleBtn) {
+  partyBeepToggleBtn.addEventListener('click', () => {
+    party.toggleBeep();
+  });
+}
+if (partyCopyLinkBtn) {
+  partyCopyLinkBtn.addEventListener('click', async () => {
+    const slug = party.getStation() || state.currentSlug || 'groove';
+    const url = `${window.location.origin}/?party=${encodeURIComponent(slug)}`;
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      }
+    } catch (_) {
+      // Fallback below
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        document.body.appendChild(ta);
+        ta.select();
+        copied = Boolean(document.execCommand('copy'));
+        ta.remove();
+      } catch (_) {
+        // Ignore
+      }
+    }
+    if (copied) {
+      partyCopyLinkBtn.textContent = '[ COPIED ]';
+      if (partyCopyTimer !== null) window.clearTimeout(partyCopyTimer);
+      partyCopyTimer = window.setTimeout(() => {
+        partyCopyTimer = null;
+        partyCopyLinkBtn.textContent = '[ COPY PARTY LINK ]';
+      }, 1400);
+    }
+  });
+}
+
+// --- Sleep Timer (OFF / 15m / 30m / 60m) ---
+
+let sleepTimerMinutes = 0;
+let sleepEndsAtMs = 0;
+let sleepTickInterval = null;
+
+function formatMMSS(sec) {
+  const s = Math.max(0, Math.ceil(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+function clearSleepTimer() {
+  sleepTimerMinutes = 0;
+  sleepEndsAtMs = 0;
+  if (sleepTickInterval !== null) {
+    window.clearInterval(sleepTickInterval);
+    sleepTickInterval = null;
+  }
+  if (sleepTimerBadge) sleepTimerBadge.hidden = true;
+  aboutModal.updateSleepTimerUI({ minutes: 0, remainingLabel: '' });
+}
+
+function showTemporaryPauseNotice(text, ms = 4500) {
+  if (!pauseMessage) return;
+  pauseMessage.textContent = text;
+  pauseMessage.hidden = false;
+  if (sleepNoticeTimer !== null) window.clearTimeout(sleepNoticeTimer);
+  sleepNoticeTimer = window.setTimeout(() => {
+    sleepNoticeTimer = null;
+    renderStreamStatus(audio.getStatus());
+  }, ms);
+}
+
+function tickSleepTimer() {
+  if (sleepEndsAtMs <= 0) {
+    clearSleepTimer();
+    return;
+  }
+  const remainingSec = (sleepEndsAtMs - Date.now()) / 1000;
+  if (remainingSec <= 0) {
+    clearSleepTimer();
+    audio.fadeOutAndPause(2400, () => {
+      if (party.isActive()) {
+        exitPartyMode({ resumeNormal: false });
+      }
+      showTemporaryPauseNotice('[ SLEEP TIMER — PLAYBACK PAUSED ]');
+    });
+    return;
+  }
+  const label = formatMMSS(remainingSec);
+  if (sleepTimerBadge) {
+    sleepTimerBadge.textContent = `ZZZ ${label}`;
+    sleepTimerBadge.hidden = false;
+  }
+  aboutModal.updateSleepTimerUI({ minutes: sleepTimerMinutes, remainingLabel: label });
+}
+
+function setSleepTimerMinutes(minutes) {
+  const mins = Math.max(0, Math.round(Number(minutes) || 0));
+  if (mins <= 0) {
+    clearSleepTimer();
+    return;
+  }
+  sleepTimerMinutes = mins;
+  sleepEndsAtMs = Date.now() + mins * 60 * 1000;
+  if (sleepTickInterval !== null) window.clearInterval(sleepTickInterval);
+  sleepTickInterval = window.setInterval(tickSleepTimer, 1000);
+  tickSleepTimer();
+}
+
+if (sleepTimerBadge) {
+  sleepTimerBadge.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    aboutModal.open('tab-settings');
+  });
+}
+
+// --- Panels, Trackbar, Modals, Dev Menu, Zen ---
 
 const panels = initPanels({});
 const reportModal = initReportModal();
@@ -227,11 +495,22 @@ const aboutModal = initAboutModal({
       return;
     }
     if (enabled) {
-      // Called synchronously inside user click/change gesture
       audio.attachWebAudioSync();
     } else {
-      // Detaches Web Audio & replaces <audio> element for iOS lock-screen playback
       audio.detachWebAudio();
+    }
+  },
+  onSleepTimerChange: (mins) => setSleepTimerMinutes(mins),
+  onInstallApp: async () => {
+    if (!deferredInstallPrompt) return;
+    const promptEvt = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    aboutModal.setInstallAvailable(false);
+    try {
+      await promptEvt.prompt();
+      await promptEvt.userChoice;
+    } catch (_) {
+      // Ignore user cancellation
     }
   },
 });
@@ -255,6 +534,7 @@ const zen = createZenController({
     aboutModal.isOpen() ||
     reportModal.isOpen() ||
     devMenu.isOpen() ||
+    partySyncOpen ||
     panels.isCoverLightboxOpen() ||
     Boolean(channelSelector && channelSelector.classList.contains('open')),
 });
@@ -270,6 +550,35 @@ subscribeSettings((next) => {
   zen.applySettings(next);
   trackbar.updateProgress();
 });
+
+// --- Chrome PWA Service Worker & beforeinstallprompt ---
+
+function isStandaloneDisplayMode() {
+  return (
+    (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches) ||
+    Boolean(window.navigator && window.navigator.standalone)
+  );
+}
+
+window.addEventListener('beforeinstallprompt', (ev) => {
+  ev.preventDefault();
+  if (isStandaloneDisplayMode()) return;
+  deferredInstallPrompt = ev;
+  aboutModal.setInstallAvailable(true);
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  aboutModal.setInstallAvailable(false);
+});
+
+if ('serviceWorker' in navigator && (window.isSecureContext || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+  });
+}
+
+// --- Station UI & Dropdown ---
 
 function syncStationHintLayout() {
   const visible = Boolean(tutorialTooltip && !tutorialTooltip.hidden);
@@ -323,7 +632,7 @@ function renderStreamStatus(status) {
       streamStatusBadge.hidden = true;
     }
   }
-  if (pauseMessage && splashDismissed) {
+  if (pauseMessage && splashDismissed && sleepNoticeTimer === null) {
     if (status === 'paused') {
       pauseMessage.textContent = '[ PAUSED — CLICK ANYWHERE OR PRESS SPACE ]';
       pauseMessage.hidden = false;
@@ -444,6 +753,7 @@ function isBackgroundToggleTarget(target) {
   if (
     target.closest('#channel-selector') ||
     target.closest('#top-actions') ||
+    target.closest('#party-sync-panel') ||
     target.closest('.panel') ||
     target.closest('#bottom-status-bar') ||
     target.closest('#cover-container') ||
@@ -468,6 +778,11 @@ document.addEventListener('click', (ev) => {
     return;
   }
 
+  if (partySyncOpen && partySyncPanel && !partySyncPanel.contains(ev.target) && !partySyncToggleBtn.contains(ev.target)) {
+    setPartySyncPanelOpen(false);
+    return;
+  }
+
   if (
     !splashDismissed ||
     aboutModal.isOpen() ||
@@ -486,9 +801,80 @@ document.addEventListener('click', (ev) => {
   }
 });
 
+// --- Centralized Desktop Keyboard Shortcuts (strict input/modal guard) ---
+
+function isEditableOrModalActive() {
+  const el = document.activeElement;
+  if (el) {
+    const tag = el.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) {
+      return true;
+    }
+  }
+  if (
+    !splashDismissed ||
+    aboutModal.isOpen() ||
+    reportModal.isOpen() ||
+    devMenu.isOpen() ||
+    panels.isCoverLightboxOpen()
+  ) {
+    return true;
+  }
+  return false;
+}
+
 window.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') {
     toggleDropdown(false);
+    if (partySyncOpen) setPartySyncPanelOpen(false);
+    return;
+  }
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (isEditableOrModalActive()) return;
+
+  const activeTag = document.activeElement ? document.activeElement.tagName : '';
+
+  if (ev.code === 'Space') {
+    if (ev.repeat || activeTag === 'BUTTON') return;
+    ev.preventDefault();
+    handlePlayPauseToggle();
+    return;
+  }
+
+  const keyLower = (ev.key || '').toLowerCase();
+  if (keyLower === 'm') {
+    if (ev.repeat) return;
+    ev.preventDefault();
+    trackbar.toggleMute();
+    return;
+  }
+
+  if (keyLower === 'z') {
+    if (ev.repeat) return;
+    ev.preventDefault();
+    zen.toggleNow();
+    return;
+  }
+
+  if (ev.key === 'ArrowUp') {
+    ev.preventDefault();
+    trackbar.adjustVolume(0.05);
+    return;
+  }
+
+  if (ev.key === 'ArrowDown') {
+    ev.preventDefault();
+    trackbar.adjustVolume(-0.05);
+    return;
+  }
+
+  if (ev.key >= '1' && ev.key <= '6') {
+    if (ev.repeat) return;
+    const idx = Number(ev.key) - 1;
+    if (idx >= 0 && idx < state.stations.length) {
+      ev.preventDefault();
+      selectStation(state.stations[idx].slug, { userInitiated: true });
+    }
   }
 });
 
@@ -559,13 +945,14 @@ function unlockFromSplash() {
       enterPartyMode(st.slug);
     } else {
       const withWebAudio = getSettings().visualizer;
-      // Synchronous call inside click/tap handler unlocks audio + lazy Web Audio on iOS Safari
       audio.play(st.mount, { withWebAudio });
     }
     visualizer.announceTrack(st, st.now_playing, { force: true });
   }
 
   zen.wake();
+  panels.scrollChatToBottom();
+  panels.scrollHistoryToTop();
 
   if (splashScreen) {
     splashScreen.classList.add('dismissed');
@@ -592,9 +979,14 @@ async function syncFullState({ isInitial = false } = {}) {
   try {
     const data = await fetchState();
     hydrateState(data);
-    if (isInitial && pendingPartyAutoJoin && requestedPartySlug && state.stationsBySlug.has(requestedPartySlug)) {
-      state.currentSlug = requestedPartySlug;
-      saveStationSlug(requestedPartySlug);
+    if (isInitial) {
+      if (pendingPartyAutoJoin && requestedPartySlug && state.stationsBySlug.has(requestedPartySlug)) {
+        state.currentSlug = requestedPartySlug;
+        saveStationSlug(requestedPartySlug);
+      } else if (requestedStationSlug && state.stationsBySlug.has(requestedStationSlug)) {
+        state.currentSlug = requestedStationSlug;
+        saveStationSlug(requestedStationSlug);
+      }
     }
     renderSiteBranding();
     renderCurrentStationUI({ announce: !isInitial });
@@ -618,20 +1010,36 @@ async function syncFullState({ isInitial = false } = {}) {
   }
 }
 
-// Read-only / testing hook for Party Mode diagnostics & Gate 2 verification
+// Read-only / testing hook for Party Mode, Visualizer, Audio & UX diagnostics
 window.__RADIO_PARTY__ = {
   getState: () => party.getStateSnapshot(),
   getTelemetry: () => party.getTelemetry(),
   getServerWallMs: () => party.getServerWallMs(),
   getPlayoutWallMs: () => party.getPlayoutWallMs(),
+  getUserCalibMs: () => party.getUserCalibMs(),
+  setUserCalibMs: (ms) => party.setUserCalibMs(ms),
+  isBeepEnabled: () => party.isBeepEnabled(),
+  toggleBeep: () => party.toggleBeep(),
   getVisualizerState: () => visualizer.getRendererState(),
+  getBannerMetrics: () => visualizer.getBannerMetrics(),
   getAudioStatus: () => ({
     status: audio.getStatus(),
     isPlaying: audio.isPlaying(),
     isPartyMode: audio.isPartyMode(),
+    isWebAudioBound: audio.isWebAudioBound(),
+    routingMode: audio.getRoutingMode(),
+    volume: audio.getVolume(),
     sampleRate: audio.getAudioContext() ? audio.getAudioContext().sampleRate : 0,
     contextState: audio.getAudioContext() ? audio.getAudioContext().state : 'none',
   }),
+  getSleepTimerState: () => ({
+    minutes: sleepTimerMinutes,
+    active: sleepEndsAtMs > 0,
+    remainingSec: sleepEndsAtMs > 0 ? Math.max(0, Math.ceil((sleepEndsAtMs - Date.now()) / 1000)) : 0,
+  }),
+  setSleepTimerMinutes,
+  getChatUnreadCount: () => panels.getChatUnreadCount(),
+  isZenActive: () => zen.isActive(),
   enter: (slug) => enterPartyMode(slug),
   leave: (opts) => exitPartyMode(opts),
   switchStation: (slug) => selectStation(slug, { userInitiated: true }),

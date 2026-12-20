@@ -46,6 +46,7 @@ uniform float u_high;
 uniform float u_beat;
 uniform float u_energy;
 uniform vec4 u_react; // x: kickZoom, y: swellStrength, z: bassSwayY, w: calmBreath
+uniform float u_beatBoost;
 uniform float u_sparkle;
 uniform float u_bannerAlpha;
 
@@ -83,12 +84,15 @@ vec3 hsv2rgb(vec3 hsv) {
 }
 
 vec2 applyAudioUV(vec2 uv) {
-  // Subtle musical micro-reactivity without distorting authentic preset geometry
-  float kickDrive = u_beat * 0.72 + u_bass * 0.28;
-  float swellDrive = u_react.y * (u_bass * 0.55 + u_mid * 0.45) * 0.035;
+  // Expressive musical reactivity driven by kick/snare onsets and bass swells
+  float kickDrive = u_beat * 0.78 + u_bass * 0.22;
+  float swellDrive = u_react.y * (u_bass * 0.55 + u_mid * 0.45) * 0.05;
   float zoom = 1.0 - u_react.x * kickDrive - swellDrive;
-  vec2 p = (uv - 0.5) * zoom + 0.5;
-  p.y += u_react.z * (u_bass * 0.65 + u_beat * 0.35);
+  vec2 centered = uv - 0.5;
+  float dist = length(centered);
+  float radialRipple = 1.0 - u_react.x * u_beat * 0.16 * sin(dist * 12.0);
+  vec2 p = centered * zoom * radialRipple + 0.5;
+  p.y += u_react.z * (u_bass * 0.58 + u_beat * 0.42);
   return clamp(p, vec2(0.002), vec2(0.998));
 }
 
@@ -133,7 +137,9 @@ void main() {
       float invSpan = 1.0 / max(0.35, 1.0 - u_blackFloor);
       float floored = max(0.0, (lum - u_blackFloor) * invSpan);
       if (floored > 0.001) {
-        float lifted = pow(floored, u_gamma) * u_contrast;
+        // Dynamic glyph density pulse strictly on lit pixels (pure black background untouched)
+        float beatDensity = 1.0 + u_beat * u_beatBoost + u_energy * 0.14;
+        float lifted = pow(floored, u_gamma) * u_contrast * beatDensity;
         val = (lifted / (1.0 + u_highlightKnee * lifted)) * (1.0 + u_highlightKnee * 0.45);
         val = clamp(val, 0.0, 0.999);
       }
@@ -168,16 +174,17 @@ void main() {
       outS = clamp(mix(srcHsv.y, max(srcHsv.y, targetHsv.y * 0.84), themeWeight * 0.55), 0.14, 1.0);
     }
 
-    // Depth-preserving luminosity: dim shadows stay subtly dim, foreground highlights pop cleanly
-    float highSparkle = smoothstep(0.68, 0.98, val) * u_high * u_sparkle;
-    float swellLift = u_react.y * (u_bass * 0.55 + u_mid * 0.45) * 0.16;
-    float calmBreath = u_react.w * (u_bass * 0.7 + u_energy * 0.3);
-    float beatLift = u_beat * 0.16 + u_energy * 0.06 + swellLift + calmBreath;
-    float baseV = mix(pow(val, 0.82), srcHsv.z, 0.45);
-    float outV = clamp(baseV * (0.86 + beatLift) + highSparkle * 0.22, 0.10, 1.0);
+    // Depth-preserving luminosity with vivid beat punch (strictly bounded against whiteouts)
+    float highSparkle = smoothstep(0.62, 0.98, val) * u_high * u_sparkle;
+    float swellLift = u_react.y * (u_bass * 0.55 + u_mid * 0.45) * 0.22;
+    float calmBreath = u_react.w * (u_bass * 0.68 + u_energy * 0.32);
+    float beatLift = u_beat * (0.28 + u_beatBoost * 0.36) + u_energy * 0.10 + swellLift + calmBreath;
+    float baseV = mix(pow(val, 0.82), srcHsv.z, 0.42);
+    float outV = clamp(baseV * (0.82 + beatLift) + highSparkle * 0.26, 0.10, 1.0);
 
     glyphCol = hsv2rgb(vec3(outH, outS, outV));
-    glyphCol = mix(glyphCol, vec3(1.0), highSparkle * 0.26 + smoothstep(0.78, 0.99, val) * u_beat * 0.12);
+    float whitePop = min(0.34, highSparkle * 0.28 + smoothstep(0.72, 0.98, val) * u_beat * 0.22);
+    glyphCol = mix(glyphCol, vec3(1.0), whitePop);
   }
 
   // Sample pre-rendered monospace glyph atlas
@@ -360,6 +367,7 @@ export function createAsciiRenderer(asciiEl) {
       u_beat: gl.getUniformLocation(program, 'u_beat'),
       u_energy: gl.getUniformLocation(program, 'u_energy'),
       u_react: gl.getUniformLocation(program, 'u_react'),
+      u_beatBoost: gl.getUniformLocation(program, 'u_beatBoost'),
       u_sparkle: gl.getUniformLocation(program, 'u_sparkle'),
       u_bannerAlpha: gl.getUniformLocation(program, 'u_bannerAlpha'),
     };
@@ -584,6 +592,7 @@ export function createAsciiRenderer(asciiEl) {
     beat,
     energy,
     react,
+    beatBoost,
     sparkleStrength,
     bannerCanvas,
     bannerKey,
@@ -645,6 +654,7 @@ export function createAsciiRenderer(asciiEl) {
       gl.uniform1f(u.u_beat, beat);
       gl.uniform1f(u.u_energy, energy);
       gl.uniform4f(u.u_react, react[0], react[1], react[2], react[3]);
+      gl.uniform1f(u.u_beatBoost, typeof beatBoost === 'number' ? beatBoost : 0.35);
       gl.uniform1f(u.u_sparkle, sparkleStrength);
       gl.uniform1f(u.u_bannerAlpha, bannerAlpha);
 

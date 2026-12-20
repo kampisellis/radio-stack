@@ -17,7 +17,7 @@ import (
 const (
 	DefaultMaxPerIP         = 12
 	DefaultMaxGlobal        = 15
-	DefaultSessionTTL       = 15 * time.Second
+	DefaultSessionTTL       = 10 * time.Second
 	DefaultIdleTeardown     = 20 * time.Second
 	DefaultJoinReadyTimeout = 3 * time.Second
 	DefaultLongPollTimeout  = 750 * time.Millisecond

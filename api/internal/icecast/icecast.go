@@ -217,6 +217,7 @@ type Poller struct {
 	stations  []config.Station
 	client    *http.Client
 	onChange  func(Snapshot)
+	triggerCh chan struct{}
 
 	mu       sync.RWMutex
 	snapshot Snapshot
@@ -234,11 +235,23 @@ func NewPoller(statusURL string, stations []config.Station, onChange func(Snapsh
 		client: &http.Client{
 			Timeout: 3 * time.Second,
 		},
-		onChange: onChange,
+		onChange:  onChange,
+		triggerCh: make(chan struct{}, 1),
 		snapshot: Snapshot{
 			ByStation: initMap,
 			Total:     0,
 		},
+	}
+}
+
+// TriggerPoll requests an immediate out-of-band Icecast poll (non-blocking, coalesced).
+func (p *Poller) TriggerPoll() {
+	if p == nil || p.triggerCh == nil {
+		return
+	}
+	select {
+	case p.triggerCh <- struct{}{}:
+	default:
 	}
 }
 
@@ -302,16 +315,29 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 // Run polls Icecast until ctx is canceled.
 func (p *Poller) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
-		interval = 5 * time.Second
+		interval = 2 * time.Second
 	}
 	_ = p.PollOnce(ctx)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	var lastTrigger time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			_ = p.PollOnce(ctx)
+		case <-p.triggerCh:
+			if time.Since(lastTrigger) < 250*time.Millisecond {
+				timer := time.NewTimer(250 * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
+			lastTrigger = time.Now()
 			_ = p.PollOnce(ctx)
 		}
 	}

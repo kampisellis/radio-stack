@@ -3,6 +3,7 @@
 import { isTouchDevice } from './settings.js';
 import { createAsciiRenderer } from './ascii-gpu.js';
 import { STATION_PRESET_POOLS } from './preset-pools.js';
+import { normalizeTrackParts } from './state.js';
 
 const TITLE_CARD_DURATION_MS = 7800;
 const ASCII_BANNER_FADE_IN_MS = 1400;
@@ -52,20 +53,22 @@ export const STATION_VISUAL_PROFILES = {
     charset: ' .,:;-~=+*#%@',
     colorMix: 0.62,
     secondaryRGB: [255, 195, 145],
-    analysisGain: 0.48,
-    analysisEQ: { type: 'peaking', frequency: 1100, Q: 0.9, gain: 4.0 },
+    analysisGain: 0.84,
+    analysisEQ: { type: 'peaking', frequency: 1100, Q: 0.9, gain: 4.5 },
     bandWeights: { bass: 0.48, mid: 0.42, high: 0.1 },
-    kickMix: { sub: 0.62, mid: 0.38 },
-    kickSensitivity: 1.08,
-    beatFloor: 0.032,
-    attack: 0.68,
-    release: 0.2,
-    contrast: 1.16,
+    kickMix: { sub: 0.58, mid: 0.42 },
+    kickSensitivity: 1.32,
+    beatFloor: 0.024,
+    attack: 0.78,
+    release: 0.24,
+    beatRelease: 0.22,
+    contrast: 1.18,
     blackFloor: 0.055,
     gamma: 0.9,
-    highlightKnee: 0.24,
-    react: [0.028, 0.035, 0.0, 0.0],
-    sparkleStrength: 0.48,
+    highlightKnee: 0.26,
+    react: [0.064, 0.06, 0.0, 0.0],
+    beatBoost: 0.44,
+    sparkleStrength: 0.62,
     presets: STATION_PRESET_POOLS.riot,
   },
   asphalt: {
@@ -81,20 +84,22 @@ export const STATION_VISUAL_PROFILES = {
     charset: ' .,:;-+=xX$#@',
     colorMix: 0.66,
     secondaryRGB: [68, 220, 255],
-    analysisGain: 0.54,
-    analysisEQ: { type: 'lowshelf', frequency: 105, Q: 0.9, gain: 4.5 },
+    analysisGain: 0.86,
+    analysisEQ: { type: 'lowshelf', frequency: 110, Q: 0.9, gain: 5.0 },
     bandWeights: { bass: 0.58, mid: 0.28, high: 0.14 },
-    kickMix: { sub: 0.82, mid: 0.18 },
-    kickSensitivity: 1.1,
-    beatFloor: 0.032,
-    attack: 0.64,
-    release: 0.2,
-    contrast: 1.15,
+    kickMix: { sub: 0.78, mid: 0.22 },
+    kickSensitivity: 1.34,
+    beatFloor: 0.024,
+    attack: 0.76,
+    release: 0.22,
+    beatRelease: 0.21,
+    contrast: 1.17,
     blackFloor: 0.055,
     gamma: 0.9,
-    highlightKnee: 0.24,
-    react: [0.028, 0.04, 0.006, 0.0],
-    sparkleStrength: 0.5,
+    highlightKnee: 0.26,
+    react: [0.062, 0.07, 0.016, 0.0],
+    beatBoost: 0.46,
+    sparkleStrength: 0.6,
     presets: STATION_PRESET_POOLS.asphalt,
   },
   pulse: {
@@ -110,20 +115,22 @@ export const STATION_VISUAL_PROFILES = {
     charset: ' .,:;-~=+*x#%@',
     colorMix: 0.72,
     secondaryRGB: [32, 224, 255],
-    analysisGain: 0.52,
-    analysisEQ: { type: 'lowshelf', frequency: 120, Q: 0.8, gain: 4.2 },
+    analysisGain: 0.88,
+    analysisEQ: { type: 'lowshelf', frequency: 125, Q: 0.85, gain: 5.0 },
     bandWeights: { bass: 0.62, mid: 0.14, high: 0.24 },
-    kickMix: { sub: 0.88, mid: 0.12 },
-    kickSensitivity: 1.08,
-    beatFloor: 0.032,
-    attack: 0.72,
-    release: 0.22,
-    contrast: 1.14,
+    kickMix: { sub: 0.84, mid: 0.16 },
+    kickSensitivity: 1.35,
+    beatFloor: 0.024,
+    attack: 0.82,
+    release: 0.26,
+    beatRelease: 0.24,
+    contrast: 1.16,
     blackFloor: 0.05,
     gamma: 0.88,
-    highlightKnee: 0.24,
-    react: [0.026, 0.045, 0.0, 0.0],
-    sparkleStrength: 0.54,
+    highlightKnee: 0.26,
+    react: [0.068, 0.08, 0.0, 0.0],
+    beatBoost: 0.5,
+    sparkleStrength: 0.72,
     presets: STATION_PRESET_POOLS.pulse,
   },
   groove: {
@@ -132,27 +139,29 @@ export const STATION_VISUAL_PROFILES = {
     hybridGlow: 0.2,
     zenGlow: 0.34,
     asciiFontSize: 13.5,
-    targetFps: 25,
+    targetFps: 26,
     cycleMs: 20000,
     blendSec: 4.0,
     beatSyncWaitQuiet: false,
     charset: ' .,:;-~=+*#%@',
     colorMix: 0.7,
     secondaryRGB: [44, 214, 102],
-    analysisGain: 0.62,
-    analysisEQ: { type: 'lowshelf', frequency: 125, Q: 0.75, gain: 4.8 },
+    analysisGain: 0.88,
+    analysisEQ: { type: 'lowshelf', frequency: 130, Q: 0.75, gain: 5.2 },
     bandWeights: { bass: 0.66, mid: 0.24, high: 0.1 },
-    kickMix: { sub: 0.84, mid: 0.16 },
-    kickSensitivity: 1.24,
-    beatFloor: 0.026,
-    attack: 0.36,
-    release: 0.12,
-    contrast: 1.12,
+    kickMix: { sub: 0.8, mid: 0.2 },
+    kickSensitivity: 1.38,
+    beatFloor: 0.02,
+    attack: 0.52,
+    release: 0.15,
+    beatRelease: 0.14,
+    contrast: 1.14,
     blackFloor: 0.055,
     gamma: 0.9,
-    highlightKnee: 0.24,
-    react: [0.016, 0.12, 0.012, 0.04],
-    sparkleStrength: 0.36,
+    highlightKnee: 0.26,
+    react: [0.044, 0.22, 0.022, 0.06],
+    beatBoost: 0.36,
+    sparkleStrength: 0.46,
     presets: STATION_PRESET_POOLS.groove,
   },
   fuzz: {
@@ -168,20 +177,22 @@ export const STATION_VISUAL_PROFILES = {
     charset: " .,:;'~^*oO8@",
     colorMix: 0.74,
     secondaryRGB: [224, 62, 168],
-    analysisGain: 0.58,
-    analysisEQ: { type: 'peaking', frequency: 720, Q: 0.8, gain: 4.2 },
+    analysisGain: 0.85,
+    analysisEQ: { type: 'peaking', frequency: 720, Q: 0.8, gain: 4.6 },
     bandWeights: { bass: 0.44, mid: 0.48, high: 0.08 },
-    kickMix: { sub: 0.68, mid: 0.32 },
-    kickSensitivity: 1.18,
-    beatFloor: 0.03,
-    attack: 0.36,
-    release: 0.1,
-    contrast: 1.14,
+    kickMix: { sub: 0.66, mid: 0.34 },
+    kickSensitivity: 1.3,
+    beatFloor: 0.024,
+    attack: 0.48,
+    release: 0.14,
+    beatRelease: 0.13,
+    contrast: 1.16,
     blackFloor: 0.05,
     gamma: 0.88,
-    highlightKnee: 0.24,
-    react: [0.016, 0.18, 0.0, 0.04],
-    sparkleStrength: 0.34,
+    highlightKnee: 0.26,
+    react: [0.04, 0.26, 0.006, 0.05],
+    beatBoost: 0.34,
+    sparkleStrength: 0.44,
     presets: STATION_PRESET_POOLS.fuzz,
   },
   nocturne: {
@@ -197,20 +208,22 @@ export const STATION_VISUAL_PROFILES = {
     charset: ' .,:;-~=+*#%@',
     colorMix: 0.66,
     secondaryRGB: [158, 92, 255],
-    analysisGain: 0.65,
+    analysisGain: 0.82,
     analysisEQ: { type: 'lowpass', frequency: 2200, Q: 0.75, gain: 0 },
     bandWeights: { bass: 0.66, mid: 0.24, high: 0.1 },
     kickMix: { sub: 0.82, mid: 0.18 },
-    kickSensitivity: 1.32,
-    beatFloor: 0.022,
-    attack: 0.26,
-    release: 0.08,
-    contrast: 1.1,
+    kickSensitivity: 1.36,
+    beatFloor: 0.018,
+    attack: 0.32,
+    release: 0.09,
+    beatRelease: 0.09,
+    contrast: 1.12,
     blackFloor: 0.065,
     gamma: 0.92,
-    highlightKnee: 0.26,
-    react: [0.008, 0.06, 0.0, 0.12],
-    sparkleStrength: 0.32,
+    highlightKnee: 0.28,
+    react: [0.022, 0.12, 0.0, 0.22],
+    beatBoost: 0.22,
+    sparkleStrength: 0.38,
     presets: STATION_PRESET_POOLS.nocturne,
   },
 };
@@ -228,20 +241,22 @@ const DEFAULT_VISUAL_PROFILE = {
   charset: FALLBACK_CHARSET,
   colorMix: 0.68,
   secondaryRGB: [180, 220, 255],
-  analysisGain: 0.56,
-  analysisEQ: { type: 'lowshelf', frequency: 120, Q: 0.8, gain: 3.5 },
+  analysisGain: 0.84,
+  analysisEQ: { type: 'lowshelf', frequency: 120, Q: 0.8, gain: 4.0 },
   bandWeights: { bass: 0.54, mid: 0.32, high: 0.14 },
-  kickMix: { sub: 0.78, mid: 0.22 },
-  kickSensitivity: 1.12,
-  beatFloor: 0.03,
-  attack: 0.48,
-  release: 0.14,
-  contrast: 1.14,
+  kickMix: { sub: 0.76, mid: 0.24 },
+  kickSensitivity: 1.3,
+  beatFloor: 0.024,
+  attack: 0.58,
+  release: 0.16,
+  beatRelease: 0.16,
+  contrast: 1.15,
   blackFloor: 0.055,
   gamma: 0.9,
-  highlightKnee: 0.24,
-  react: [0.02, 0.06, 0.0, 0.04],
-  sparkleStrength: 0.4,
+  highlightKnee: 0.26,
+  react: [0.044, 0.12, 0.0, 0.06],
+  beatBoost: 0.36,
+  sparkleStrength: 0.5,
   presets: [],
 };
 
@@ -1267,39 +1282,39 @@ export function createVisualizer({
     }
 
     const km = activeProfile.kickMix || DEFAULT_VISUAL_PROFILE.kickMix;
-    const kickSens = Number(activeProfile.kickSensitivity) || 1.1;
-    const beatFloor = Number(activeProfile.beatFloor) || 0.03;
+    const kickSens = Number(activeProfile.kickSensitivity) || 1.3;
+    const beatFloor = Number(activeProfile.beatFloor) || 0.024;
     const kickRaw = km.sub * rawSubBass + km.mid * rawMid;
     const onset = Math.max(0, kickRaw - prevKickRaw);
     prevKickRaw = kickRaw;
 
-    const shortAlpha = 1 - Math.exp(-dt / 0.34);
+    const shortAlpha = 1 - Math.exp(-dt / 0.28);
     shortKickAvg += (kickRaw - shortKickAvg) * shortAlpha;
-    const deltaAboveAvg = Math.max(0, kickRaw - shortKickAvg * 1.03);
-    const rawFlux = (onset * 1.65 + deltaAboveAvg * 2.05) * kickSens;
+    const deltaAboveAvg = Math.max(0, kickRaw - shortKickAvg * 1.015);
+    const rawFlux = (onset * 2.15 + deltaAboveAvg * 2.55) * kickSens;
 
-    const peakAlpha = rawFlux > kickPeakTrack ? 1 - Math.exp(-dt / 0.08) : 1 - Math.exp(-dt / 2.2);
+    const peakAlpha = rawFlux > kickPeakTrack ? 1 - Math.exp(-dt / 0.06) : 1 - Math.exp(-dt / 1.9);
     kickPeakTrack = Math.max(beatFloor, kickPeakTrack + (rawFlux - kickPeakTrack) * peakAlpha);
-    const normBeat = Math.max(0, Math.min(1, rawFlux / kickPeakTrack));
+    const normBeat = Math.max(0, Math.min(1, Math.pow(rawFlux / kickPeakTrack, 0.82)));
 
-    updateBandAgc(rawBass, agcBassFloor, agcBassPeak, 0.065, dt, agcScratch, 0);
+    updateBandAgc(rawBass, agcBassFloor, agcBassPeak, 0.06, dt, agcScratch, 0);
     const normBass = agcScratch[0];
     agcBassFloor = agcScratch[3];
     agcBassPeak = agcScratch[6];
 
-    updateBandAgc(rawMid, agcMidFloor, agcMidPeak, 0.055, dt, agcScratch, 1);
+    updateBandAgc(rawMid, agcMidFloor, agcMidPeak, 0.05, dt, agcScratch, 1);
     const normMid = agcScratch[1];
     agcMidFloor = agcScratch[4];
     agcMidPeak = agcScratch[7];
 
-    updateBandAgc(rawHigh, agcHighFloor, agcHighPeak, 0.05, dt, agcScratch, 2);
+    updateBandAgc(rawHigh, agcHighFloor, agcHighPeak, 0.045, dt, agcScratch, 2);
     const normHigh = agcScratch[2];
     agcHighFloor = agcScratch[5];
     agcHighPeak = agcScratch[8];
 
     const frames60 = Math.min(3.0, Math.max(0.25, dt * 60));
-    const atk = 1 - Math.pow(1 - Math.min(0.92, activeProfile.attack || 0.48), frames60);
-    const rel = 1 - Math.pow(1 - Math.min(0.6, activeProfile.release || 0.14), frames60);
+    const atk = 1 - Math.pow(1 - Math.min(0.94, activeProfile.attack || 0.58), frames60);
+    const rel = 1 - Math.pow(1 - Math.min(0.65, activeProfile.release || 0.16), frames60);
 
     sBass += (normBass > sBass ? atk : rel) * (normBass - sBass);
     sMid += (normMid > sMid ? atk : rel) * (normMid - sMid);
@@ -1308,8 +1323,8 @@ export function createVisualizer({
     const w = activeProfile.bandWeights || DEFAULT_VISUAL_PROFILE.bandWeights;
     sEnergy = Math.max(0, Math.min(1, w.bass * sBass + w.mid * sMid + w.high * sHigh));
 
-    const beatAtk = 1 - Math.pow(1 - 0.78, frames60);
-    const beatRel = 1 - Math.pow(1 - 0.16, frames60);
+    const beatAtk = 1 - Math.pow(1 - 0.86, frames60);
+    const beatRel = 1 - Math.pow(1 - Math.min(0.45, activeProfile.beatRelease || 0.16), frames60);
     beatFlux += (normBeat > beatFlux ? beatAtk : beatRel) * (normBeat - beatFlux);
 
     return true;
@@ -1386,10 +1401,53 @@ export function createVisualizer({
     return smoothstep01(1 - (elapsed - ASCII_BANNER_FADE_IN_MS - ASCII_BANNER_HOLD_MS) / ASCII_BANNER_FADE_OUT_MS);
   }
 
+  // Compute safe free horizontal corridor between open desktop side panels so giant ASCII
+  // track banners NEVER bleed behind open RECENTLY_PLAYED / CHAT / <3_TRACKS panels.
+  function computeBannerSafeCorridor(cols, charW) {
+    const zen = document.body.classList.contains('zen-active');
+    const padPx = 26;
+    let leftPx = viewW * 0.09;
+    let rightPx = viewW * 0.91;
+
+    if (!zen) {
+      const histEl = document.getElementById('history-container');
+      if (histEl && !histEl.hidden && !histEl.classList.contains('collapsed')) {
+        const r = histEl.getBoundingClientRect();
+        if (r.width > 0 && r.right > leftPx) {
+          leftPx = r.right + padPx;
+        }
+      }
+      for (const id of ['chat-container', 'hearts-container']) {
+        const el = document.getElementById(id);
+        if (el && !el.hidden && !el.classList.contains('collapsed')) {
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 && r.left < rightPx) {
+            rightPx = r.left - padPx;
+          }
+        }
+      }
+    }
+
+    // Guarantee a readable central corridor even on narrow laptops with both panels expanded
+    const minWidthPx = viewW * 0.24;
+    if (rightPx - leftPx < minWidthPx) {
+      const mid = (leftPx + rightPx) * 0.5;
+      leftPx = Math.max(16, mid - minWidthPx * 0.5);
+      rightPx = Math.min(viewW - 16, mid + minWidthPx * 0.5);
+    }
+
+    const safeLeftCol = Math.max(1, Math.round(leftPx / Math.max(1, charW)));
+    const safeRightCol = Math.min(cols - 1, Math.round(rightPx / Math.max(1, charW)));
+    const safeWidthCols = Math.max(12, safeRightCol - safeLeftCol);
+    const safeCenterCol = safeLeftCol + safeWidthCols * 0.5;
+    return { safeLeftCol, safeRightCol, safeWidthCols, safeCenterCol };
+  }
+
   function ensureBannerCanvas(cols, rows, charW, cellH) {
     if (!bannerCtx) return '';
     const aspect = Math.max(0.5, Math.min(3, cellH / Math.max(1, charW)));
-    const key = `${cols}x${rows}x${Math.round(aspect * 10)}|${bannerPrimary}|${bannerSecondary}`;
+    const corridor = computeBannerSafeCorridor(cols, charW);
+    const key = `${cols}x${rows}x${Math.round(aspect * 10)}|${corridor.safeLeftCol}-${corridor.safeRightCol}|${bannerPrimary}|${bannerSecondary}`;
     if (key === bannerCacheKey) return key;
 
     bannerCacheKey = key;
@@ -1398,26 +1456,26 @@ export function createVisualizer({
     bannerCtx.setTransform(1, 0, 0, 1, 0, 0);
     bannerCtx.clearRect(0, 0, cols, rows);
 
-    const maxCharsPerLine = Math.max(10, Math.floor(cols * 0.28));
+    const maxCharsPerLine = Math.max(10, Math.min(26, Math.floor(corridor.safeWidthCols * 0.34)));
     const lines = [];
     if (bannerPrimary) {
       lines.push(...wrapBannerText(bannerPrimary.toUpperCase(), maxCharsPerLine));
     }
     if (bannerSecondary) {
-      lines.push(...wrapBannerText(bannerSecondary.toUpperCase(), maxCharsPerLine).slice(0, 1));
+      lines.push(...wrapBannerText(bannerSecondary.toUpperCase(), maxCharsPerLine).slice(0, 2));
     }
     if (lines.length === 0) return '';
 
     const logicalH = rows * aspect;
-    const maxWidth = cols * 0.86;
+    const maxWidth = corridor.safeWidthCols * 0.92;
     const maxHeight = logicalH * 0.42;
-    let size = Math.max(7, Math.min(Math.floor(logicalH * 0.16), Math.floor(maxHeight / lines.length)));
+    let size = Math.max(6, Math.min(Math.floor(logicalH * 0.14), Math.floor(maxHeight / lines.length)));
 
     bannerCtx.setTransform(1, 0, 0, 1 / aspect, 0, 0);
     bannerCtx.textAlign = 'center';
     bannerCtx.textBaseline = 'middle';
 
-    while (size > 6) {
+    while (size > 5) {
       bannerCtx.font = `900 ${size}px sans-serif`;
       let widest = 0;
       for (const l of lines) {
@@ -1437,7 +1495,7 @@ export function createVisualizer({
     const startY = logicalH * 0.5 - totalH * 0.5 + lineStep * 0.5;
 
     for (let i = 0; i < lines.length; i++) {
-      bannerCtx.fillText(lines[i], cols * 0.5, startY + i * lineStep, maxWidth);
+      bannerCtx.fillText(lines[i], corridor.safeCenterCol, startY + i * lineStep, maxWidth);
     }
     bannerCtx.setTransform(1, 0, 0, 1, 0, 0);
     return key;
@@ -1506,7 +1564,8 @@ export function createVisualizer({
       beat: beatFlux,
       energy: sEnergy,
       react: activeProfile.react || DEFAULT_VISUAL_PROFILE.react,
-      sparkleStrength: Number(activeProfile.sparkleStrength) || 0.4,
+      beatBoost: Number(activeProfile.beatBoost) || DEFAULT_VISUAL_PROFILE.beatBoost,
+      sparkleStrength: Number(activeProfile.sparkleStrength) || 0.5,
       bannerCanvas: bKey ? bannerCanvas : null,
       bannerKey: bKey,
       bannerAlpha,
@@ -1764,8 +1823,9 @@ export function createVisualizer({
       hideTitleCard();
       return;
     }
-    const artist = (nowPlaying && nowPlaying.artist) || '';
-    const title = (nowPlaying && nowPlaying.title) || '';
+    const parts = normalizeTrackParts(nowPlaying);
+    const artist = parts.artist;
+    const title = parts.title;
     const stationName = (station && station.name) || '';
     const key = `${station ? station.slug : ''}|${artist}|${title}`;
     if (!force && ((!artist && !title) || key === lastTrackKey)) return;
@@ -1993,6 +2053,23 @@ export function createVisualizer({
         const b = typeof blendOverride === 'number' ? blendOverride : Math.min(activeProfile.blendSec || 2.5, 2.5);
         loadNextPreset(b);
       }
+    },
+
+    getBannerMetrics() {
+      const fontSize = resolveEffectiveAsciiFontSize();
+      const metrics = asciiRenderer.ensureMetrics(getRawActiveCharset(), fontSize, fontFamily);
+      const cols = Math.max(8, Math.ceil(viewW / metrics.charW));
+      const corridor = computeBannerSafeCorridor(cols, metrics.charW);
+      return {
+        viewW,
+        cols,
+        charW: metrics.charW,
+        safeLeftCol: corridor.safeLeftCol,
+        safeRightCol: corridor.safeRightCol,
+        safeWidthCols: corridor.safeWidthCols,
+        safeLeftPx: Math.round(corridor.safeLeftCol * metrics.charW),
+        safeRightPx: Math.round(corridor.safeRightCol * metrics.charW),
+      };
     },
 
     getRendererState() {

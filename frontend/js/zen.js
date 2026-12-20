@@ -5,6 +5,7 @@ export function createZenController({ isBlocked }) {
   let delaySec = 30;
   let timer = null;
   let zenActive = false;
+  let manualLockUntilMs = 0;
 
   function clearTimer() {
     if (timer !== null) {
@@ -18,6 +19,25 @@ export function createZenController({ isBlocked }) {
       zenActive = false;
       document.body.classList.remove('zen-active');
     }
+  }
+
+  function enterZenNow() {
+    clearTimer();
+    zenActive = true;
+    manualLockUntilMs = performance.now() + 380;
+    document.body.classList.add('zen-active');
+  }
+
+  function toggleNow() {
+    if (zenActive) {
+      manualLockUntilMs = 0;
+      exitZen();
+      if (enabled) armTimer();
+      return false;
+    }
+    if (isBlocked && isBlocked()) return false;
+    enterZenNow();
+    return true;
   }
 
   function canEnterZen() {
@@ -50,6 +70,9 @@ export function createZenController({ isBlocked }) {
   }
 
   function handleActivity() {
+    if (zenActive && performance.now() < manualLockUntilMs) {
+      return;
+    }
     exitZen();
     if (enabled) {
       armTimer();
@@ -84,6 +107,8 @@ export function createZenController({ isBlocked }) {
       }
     },
     wake: handleActivity,
+    toggleNow,
+    exitZen,
     isActive: () => zenActive,
   };
 }

@@ -165,7 +165,12 @@ func New(deps Dependencies) (*Server, error) {
 		})
 	}
 	if s.partyHub != nil {
-		s.partyHub.SetOnListenerChange(s.BroadcastListenersIfChanged)
+		s.partyHub.SetOnListenerChange(func() {
+			s.BroadcastListenersIfChanged()
+			if s.poller != nil {
+				s.poller.TriggerPoll()
+			}
+		})
 	}
 
 	s.registerRoutes()
@@ -839,8 +844,8 @@ func (s *Server) handleInternalNext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Non-blocking pre-warm of cover art, ffprobe duration & R128 track gain before on_track fires.
-	if s.extractor != nil && (track.DurationSec <= 0 || track.CoverHash == "" || track.TrackGainDB == nil) {
+	// Non-blocking pre-warm of cover art, ffprobe duration, R128 gain & Auto-DJ cue/energy analysis before on_track fires.
+	if s.extractor != nil && (track.DurationSec <= 0 || track.CoverHash == "" || track.TrackGainDB == nil || track.CueInSec == nil) {
 		trCopy := *track
 		s.extractor.Enqueue(extractor.Job{
 			Track: trCopy,
@@ -851,7 +856,19 @@ func (s *Server) handleInternalNext(w http.ResponseWriter, r *http.Request) {
 					Title:  res.Title,
 					Album:  res.Album,
 				}, fallback)
-				_ = s.store.UpdateTrackEnrichment(
+				var analysis *store.TrackAnalysis
+				if res.CueInSec != nil || res.CueOutSec != nil || res.Energy != nil || res.BPM != nil || res.CamelotKey != "" {
+					analysis = &store.TrackAnalysis{
+						CueInSec:   res.CueInSec,
+						CueOutSec:  res.CueOutSec,
+						IntroSec:   res.IntroSec,
+						OutroSec:   res.OutroSec,
+						Energy:     res.Energy,
+						BPM:        res.BPM,
+						CamelotKey: res.CamelotKey,
+					}
+				}
+				_ = s.store.UpdateTrackEnrichmentWithAnalysis(
 					context.Background(),
 					res.TrackID,
 					merged.Artist,
@@ -860,12 +877,22 @@ func (s *Server) handleInternalNext(w http.ResponseWriter, r *http.Request) {
 					res.DurationSec,
 					res.CoverHash,
 					res.TrackGainDB,
+					analysis,
 				)
 			},
 		})
 	}
 
-	annotated, err := metadata.BuildLiquidsoapAnnotate(
+	dj := metadata.ComputeDJAnnotations(
+		track.StationSlug,
+		track.DurationSec,
+		track.CueInSec,
+		track.CueOutSec,
+		track.IntroSec,
+		track.OutroSec,
+	)
+
+	annotated, err := metadata.BuildLiquidsoapAnnotateWithDJ(
 		track.ID,
 		track.StationSlug,
 		track.RelPath,
@@ -873,6 +900,7 @@ func (s *Server) handleInternalNext(w http.ResponseWriter, r *http.Request) {
 		track.Title,
 		track.Album,
 		track.TrackGainDB,
+		&dj,
 		track.AbsPath,
 	)
 	if err != nil {
@@ -899,14 +927,15 @@ func (s *Server) handleInternalTrack(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Station  string  `json:"station"`
-		TrackID  int64   `json:"track_id"`
-		Filename string  `json:"filename"`
-		RelPath  string  `json:"rel_path"`
-		Artist   string  `json:"artist"`
-		Title    string  `json:"title"`
-		Album    string  `json:"album"`
-		Duration float64 `json:"duration"`
+		Station     string  `json:"station"`
+		TrackID     int64   `json:"track_id"`
+		Filename    string  `json:"filename"`
+		RelPath     string  `json:"rel_path"`
+		Artist      string  `json:"artist"`
+		Title       string  `json:"title"`
+		Album       string  `json:"album"`
+		Duration    float64 `json:"duration"`
+		EffDuration float64 `json:"eff_duration"`
 	}
 	if !decodeBoundedJSON(w, r, &req) {
 		return
@@ -965,9 +994,24 @@ func (s *Server) handleInternalTrack(w http.ResponseWriter, r *http.Request) {
 		Album:  req.Album,
 	}, fallback)
 
-	duration := req.Duration
+	duration := req.EffDuration
+	if duration <= 0 {
+		duration = req.Duration
+	}
 	if duration <= 0 && dbTrack != nil && dbTrack.DurationSec > 0 {
-		duration = dbTrack.DurationSec
+		dj := metadata.ComputeDJAnnotations(
+			dbTrack.StationSlug,
+			dbTrack.DurationSec,
+			dbTrack.CueInSec,
+			dbTrack.CueOutSec,
+			dbTrack.IntroSec,
+			dbTrack.OutroSec,
+		)
+		if dj.EffectiveDuration > 0 {
+			duration = dj.EffectiveDuration
+		} else {
+			duration = dbTrack.DurationSec
+		}
 	}
 
 	cover := ""
@@ -1267,6 +1311,9 @@ func (s *Server) handleStaticFrontend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if rel == "sw.js" || rel == "manifest.json" {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
 	if s.cfg.MockMode {
 		w.Header().Set("Content-Security-Policy", mockModeCSP)
 	}

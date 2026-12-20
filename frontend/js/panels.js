@@ -5,6 +5,7 @@ import {
   getCurrentStation,
   formatTimeHHMM,
   formatTrackShort,
+  normalizeTrackParts,
   postChat,
   appendChatMessage,
 } from './state.js';
@@ -33,6 +34,7 @@ export function initPanels({ onFeedback }) {
 
   const chatContainer = document.getElementById('chat-container');
   const chatMessages = document.getElementById('chat-messages');
+  const chatUnreadBadge = document.getElementById('chat-unread-badge');
   const chatFeedback = document.getElementById('chat-feedback');
   const chatForm = document.getElementById('chat-inputs');
   const chatUsername = document.getElementById('chat-username');
@@ -57,6 +59,49 @@ export function initPanels({ onFeedback }) {
   let chatFeedbackTimer = null;
   let coverCloseTimer = null;
   let kaomojisLoaded = false;
+  let chatUnreadCount = 0;
+
+  function isChatCollapsedOrHidden() {
+    if (!chatContainer) return true;
+    return chatContainer.hidden || chatContainer.classList.contains('collapsed');
+  }
+
+  function renderChatUnread() {
+    if (!chatUnreadBadge) return;
+    if (chatUnreadCount > 0 && isChatCollapsedOrHidden()) {
+      chatUnreadBadge.textContent = '(*)';
+      chatUnreadBadge.title = `${chatUnreadCount} unread chat message(s)`;
+      chatUnreadBadge.hidden = false;
+    } else {
+      chatUnreadBadge.hidden = true;
+    }
+  }
+
+  function clearChatUnread() {
+    chatUnreadCount = 0;
+    renderChatUnread();
+  }
+
+  function scrollChatToBottom() {
+    if (!chatMessages) return;
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+    window.requestAnimationFrame(() => {
+      if (!chatMessages) return;
+      chatMessages.scrollTop = chatMessages.scrollHeight;
+      window.requestAnimationFrame(() => {
+        if (!chatMessages) return;
+        chatMessages.scrollTop = chatMessages.scrollHeight;
+      });
+    });
+  }
+
+  function scrollHistoryToTop() {
+    if (!historyList) return;
+    historyList.scrollTop = 0;
+    window.requestAnimationFrame(() => {
+      if (historyList) historyList.scrollTop = 0;
+    });
+  }
 
   // Apply mobile auto-collapse into real .collapsed classes and drop pre-paint boot class
   const panels = document.querySelectorAll('#panels-wrapper .panel');
@@ -64,6 +109,7 @@ export function initPanels({ onFeedback }) {
   panels.forEach((panel) => {
     const collapseBtn = panel.querySelector('.collapse-btn');
     const expandBtn = panel.querySelector('.expand-btn');
+    const panelKey = panel.dataset.panel || '';
 
     if (startCollapsed) {
       panel.classList.add('collapsed');
@@ -78,6 +124,14 @@ export function initPanels({ onFeedback }) {
         const collapsed = panel.classList.toggle('collapsed');
         collapseBtn.textContent = collapsed ? '+' : '-';
         collapseBtn.setAttribute('aria-expanded', String(!collapsed));
+        if (!collapsed) {
+          if (panelKey === 'chat') {
+            clearChatUnread();
+            scrollChatToBottom();
+          } else if (panelKey === 'history') {
+            scrollHistoryToTop();
+          }
+        }
       });
     }
 
@@ -91,6 +145,12 @@ export function initPanels({ onFeedback }) {
           }
         }
         panel.classList.toggle('expanded');
+        if (panelKey === 'chat') {
+          clearChatUnread();
+          scrollChatToBottom();
+        } else if (panelKey === 'history') {
+          scrollHistoryToTop();
+        }
       });
     }
   });
@@ -248,7 +308,7 @@ export function initPanels({ onFeedback }) {
       }
     }
     chatMessages.replaceChildren(frag);
-    chatMessages.scrollTop = chatMessages.scrollHeight;
+    scrollChatToBottom();
   }
 
   function appendChatDOM(msg, forceScroll = false) {
@@ -256,13 +316,17 @@ export function initPanels({ onFeedback }) {
     const muted = chatMessages.querySelector('.muted-entry');
     if (muted) muted.remove();
 
-    const nearBottom = chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight < 48;
+    const hiddenOrCollapsed = isChatCollapsedOrHidden();
+    const nearBottom = hiddenOrCollapsed || chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight < 64;
     chatMessages.appendChild(buildChatRow(msg));
     while (chatMessages.children.length > 200) {
       chatMessages.firstElementChild.remove();
     }
-    if (forceScroll || nearBottom) {
-      chatMessages.scrollTop = chatMessages.scrollHeight;
+    if (hiddenOrCollapsed && !forceScroll) {
+      chatUnreadCount += 1;
+      renderChatUnread();
+    } else if (forceScroll || nearBottom) {
+      scrollChatToBottom();
     }
   }
 
@@ -289,8 +353,9 @@ export function initPanels({ onFeedback }) {
     userSpan.textContent = item.username || 'anon';
 
     const trackText = document.createElement('span');
-    const title = item.title || 'Untitled';
-    const artist = item.artist ? ` by ${item.artist}` : '';
+    const parts = normalizeTrackParts(item);
+    const title = parts.title || 'Untitled';
+    const artist = parts.artist ? ` by ${parts.artist}` : '';
     trackText.textContent = `<3 ${title}${artist} `;
 
     const st = state.stationsBySlug.get(item.station);
@@ -337,13 +402,12 @@ export function initPanels({ onFeedback }) {
 
     // Skip index 0 when it duplicates the currently playing track
     let items = rawItems;
-    if (
-      np &&
-      rawItems.length > 0 &&
-      rawItems[0].artist === np.artist &&
-      rawItems[0].title === np.title
-    ) {
-      items = rawItems.slice(1);
+    if (np && rawItems.length > 0) {
+      const npNorm = normalizeTrackParts(np);
+      const headNorm = normalizeTrackParts(rawItems[0]);
+      if (headNorm.artist === npNorm.artist && headNorm.title === npNorm.title) {
+        items = rawItems.slice(1);
+      }
     }
 
     const frag = document.createDocumentFragment();
@@ -360,6 +424,7 @@ export function initPanels({ onFeedback }) {
       }
     }
     historyList.replaceChildren(frag);
+    scrollHistoryToTop();
   }
 
   function syncCoverLightboxContent() {
@@ -486,7 +551,14 @@ export function initPanels({ onFeedback }) {
 
   function applyPanelVisibility(settings) {
     if (historyContainer) historyContainer.hidden = !settings.panelHistory;
-    if (chatContainer) chatContainer.hidden = !settings.panelChat;
+    if (chatContainer) {
+      const wasHidden = chatContainer.hidden;
+      chatContainer.hidden = !settings.panelChat;
+      if (wasHidden && !chatContainer.hidden && !chatContainer.classList.contains('collapsed')) {
+        clearChatUnread();
+        scrollChatToBottom();
+      }
+    }
     if (heartsContainer) heartsContainer.hidden = !settings.panelHearts;
     if (coverContainer) coverContainer.hidden = !settings.panelCover;
   }
@@ -500,6 +572,10 @@ export function initPanels({ onFeedback }) {
     prependHeartDOM,
     renderCover,
     applyPanelVisibility,
+    scrollChatToBottom,
+    scrollHistoryToTop,
+    clearChatUnread,
+    getChatUnreadCount: () => chatUnreadCount,
     openCoverLightbox,
     closeCoverLightbox,
     isCoverLightboxOpen: () => Boolean(coverLightbox && !coverLightbox.hidden),

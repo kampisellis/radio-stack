@@ -3,7 +3,7 @@
 import { getSettings, updateSettings, resetSettings, subscribeSettings } from './settings.js';
 import { state, formatTrackShort, getEffectiveStationTheme } from './state.js';
 
-export function initAboutModal({ onSelectStation, onVisualizerToggle }) {
+export function initAboutModal({ onSelectStation, onVisualizerToggle, onSleepTimerChange, onInstallApp }) {
   const modal = document.getElementById('about-page');
   const closeBtn = document.getElementById('about-close');
   const backBtn = document.getElementById('about-back');
@@ -31,7 +31,11 @@ export function initAboutModal({ onSelectStation, onVisualizerToggle }) {
   const setPanelCover = document.getElementById('set-panel-cover');
   const setZenMode = document.getElementById('set-zen-mode');
   const setZenDelay = document.getElementById('set-zen-delay');
+  const setSleepTimer = document.getElementById('set-sleep-timer');
+  const setSleepStatus = document.getElementById('set-sleep-status');
   const setMetaDelay = document.getElementById('set-meta-delay');
+  const setInstallAppGroup = document.getElementById('set-install-app-group');
+  const setInstallAppBtn = document.getElementById('set-install-app-btn');
   const setResetBtn = document.getElementById('set-reset-btn');
 
   let logsLoaded = false;
@@ -309,6 +313,16 @@ export function initAboutModal({ onSelectStation, onVisualizerToggle }) {
   if (setZenDelay) {
     setZenDelay.addEventListener('change', () => updateSettings({ zenDelay: Number(setZenDelay.value) }));
   }
+  if (setSleepTimer) {
+    setSleepTimer.addEventListener('change', () => {
+      if (onSleepTimerChange) onSleepTimerChange(Number(setSleepTimer.value) || 0);
+    });
+  }
+  if (setInstallAppBtn) {
+    setInstallAppBtn.addEventListener('click', () => {
+      if (onInstallApp) onInstallApp();
+    });
+  }
   if (setMetaDelay) {
     setMetaDelay.addEventListener('change', () => updateSettings({ metadataDelay: Number(setMetaDelay.value) }));
   }
@@ -332,6 +346,21 @@ export function initAboutModal({ onSelectStation, onVisualizerToggle }) {
     refreshStations: () => {
       if (!modal.hidden) {
         renderStationsTab();
+      }
+    },
+    updateSleepTimerUI: ({ minutes = 0, remainingLabel = '' } = {}) => {
+      if (setSleepTimer && document.activeElement !== setSleepTimer) {
+        setSleepTimer.value = String(minutes);
+      }
+      if (setSleepStatus) {
+        setSleepStatus.textContent = remainingLabel
+          ? `Sleep timer active — fading out & stopping in ${remainingLabel}.`
+          : 'Smoothly fades out and stops playback (including Party Mode) when the countdown ends.';
+      }
+    },
+    setInstallAvailable: (available) => {
+      if (setInstallAppGroup) {
+        setInstallAppGroup.hidden = !available;
       }
     },
   };

@@ -31,6 +31,7 @@ export function initTrackbar({ audio, onOpenReport, onHeartAdded, getUsername, g
 
   let currentDisplayText = '';
   let isDraggingVolume = false;
+  let lastNonZeroVolume = Math.max(0.1, getSettings().volume || 0.8);
 
   function renderVolume(vol) {
     if (!volumeControl || ios) return;
@@ -39,15 +40,36 @@ export function initTrackbar({ audio, onOpenReport, onHeartAdded, getUsername, g
     const filled = Math.round(clamped * VOL_SLOTS);
     const bar = `[${'|'.repeat(filled)}${'-'.repeat(VOL_SLOTS - filled)}]`;
     if (volBar) volBar.textContent = bar;
-    if (volText) volText.textContent = `${pct}%`;
+    if (volText) volText.textContent = pct === 0 ? 'MUTE' : `${pct}%`;
     volumeControl.setAttribute('aria-valuenow', String(pct));
   }
 
   function applyVolume(vol) {
     const clamped = Math.max(0, Math.min(1, Math.round(vol * 100) / 100));
+    if (clamped > 0.01) {
+      lastNonZeroVolume = clamped;
+    }
     audio.setVolume(clamped);
     renderVolume(clamped);
     updateSettings({ volume: clamped });
+    return clamped;
+  }
+
+  function adjustVolume(delta) {
+    if (ios) return getSettings().volume;
+    return applyVolume((getSettings().volume || 0) + delta);
+  }
+
+  function toggleMute() {
+    if (ios) return false;
+    const cur = getSettings().volume || 0;
+    if (cur > 0.005) {
+      lastNonZeroVolume = cur;
+      applyVolume(0);
+      return true;
+    }
+    applyVolume(Math.max(0.1, lastNonZeroVolume || 0.8));
+    return false;
   }
 
   function volumeFromPointerEvent(ev) {
@@ -186,27 +208,6 @@ export function initTrackbar({ audio, onOpenReport, onHeartAdded, getUsername, g
     playToggleBtn.addEventListener('click', handleTogglePlay);
   }
 
-  // Spacebar play/pause shortcut when not typing in inputs or modals
-  window.addEventListener('keydown', (ev) => {
-    if (ev.code !== 'Space' || ev.repeat) return;
-    const tag = document.activeElement ? document.activeElement.tagName : '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
-    const aboutEl = document.getElementById('about-page');
-    const reportEl = document.getElementById('report-modal');
-    const devEl = document.getElementById('dev-menu');
-    const splashEl = document.getElementById('splash-screen');
-    if (
-      (aboutEl && !aboutEl.hidden) ||
-      (reportEl && !reportEl.hidden) ||
-      (devEl && !devEl.hidden) ||
-      (splashEl && !splashEl.classList.contains('dismissed'))
-    ) {
-      return;
-    }
-    ev.preventDefault();
-    handleTogglePlay();
-  });
-
   function flashButton(btn, durationMs = 700) {
     if (!btn) return;
     btn.classList.add('flash-ok');
@@ -267,6 +268,10 @@ export function initTrackbar({ audio, onOpenReport, onHeartAdded, getUsername, g
     renderTrack,
     renderPlayState,
     renderVolume,
+    setVolume: applyVolume,
+    adjustVolume,
+    toggleMute,
+    isMuted: () => (getSettings().volume || 0) <= 0.005,
     updateProgress,
   };
 }

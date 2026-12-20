@@ -95,6 +95,20 @@
     letter-spacing: 0.02em;
   }
 
+  #party-sync-panel {
+    top: calc(var(--edge-gap) + 44px);
+    left: var(--edge-gap);
+    right: var(--edge-gap);
+    width: auto;
+    max-height: calc(100vh - var(--trackbar-h) - 72px);
+    overflow-y: auto;
+  }
+
+  .cover-placeholder-logo {
+    width: 32px;
+    height: 32px;
+  }
+
   #panels-wrapper {
     top: 58px;
     left: var(--edge-gap);
@@ -255,6 +269,7 @@
   #set-visual-mode,
   #set-charset,
   #set-zen-delay,
+  #set-sleep-timer,
   #set-meta-delay {
     width: 165px;
   }

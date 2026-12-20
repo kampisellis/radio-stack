@@ -1,11 +1,23 @@
-/* audio.js — HTML5 audio playback, lazy Web Audio + iOS detach, watchdog & Media Session */
+/* audio.js — HTML5 native audio playback, non-hijacking captureStream Web Audio analysis,
+ * iOS/Android lock-screen continuity (Normal + Party keepalive), smooth click-free ramps & Media Session */
 
 import { isIOSSafari } from './settings.js';
+import { normalizeTrackParts } from './state.js';
 
-export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, onAudioGraphChange }) {
+const SILENCE_KEEPALIVE_URL = '/assets/silence.wav';
+
+export function createAudioEngine({
+  slotEl,
+  onStatusChange,
+  onAnalyserChange,
+  onAudioGraphChange,
+  onMediaSessionAction,
+}) {
   const SIGNAL_LOST_GRACE_MS = 6000;
 
   let audioEl = slotEl.querySelector('#radio');
+  const keepaliveEl = slotEl.querySelector('#party-keepalive');
+
   let currentMount = '';
   let currentVolume = 0.8;
   let shouldPlay = false;
@@ -17,15 +29,23 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   let streamGen = 0;
   let isSwitching = false;
 
+  // Smooth volume ramp state (non-iOS)
+  let rampRafId = null;
+  let rampTimerId = null;
+
   // Lazy Web Audio graph
   let audioCtx = null;
   let sourceNode = null;
+  let captureStreamSource = null;
+  let captureStreamObj = null;
   let analysisFilterNode = null;
   let analysisGainNode = null;
   let analyserNode = null;
-  let webAudioBound = false;
-  let currentAnalysisGain = 0.56;
-  let currentAnalysisEQ = { type: 'lowshelf', frequency: 120, Q: 0.8, gain: 3.5 };
+  let webAudioBound = false; // true only if createMediaElementSource hijacked audioEl
+  let analysisReady = false;
+  let routingMode = 'unbound'; // 'unbound' | 'capture-stream' | 'native-ios-unbound' | 'media-element' | 'party-worklet'
+  let currentAnalysisGain = 0.84;
+  let currentAnalysisEQ = { type: 'lowshelf', frequency: 120, Q: 0.8, gain: 4.0 };
 
   // Opt-in Party Mode Web Audio nodes (AudioWorklet -> masterGain + analysisFilterNode)
   let partyMode = false;
@@ -33,6 +53,115 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   let partyWorkletNode = null;
 
   const ios = isIOSSafari();
+
+  function setAudioSessionPlayback() {
+    // Safari 17+: bypass hardware mute switch & keep AVAudioSession in playback category
+    try {
+      if (navigator.audioSession && 'type' in navigator.audioSession) {
+        navigator.audioSession.type = 'playback';
+      }
+    } catch (_) {
+      // Ignore unsupported audioSession API
+    }
+  }
+
+  function supportsCaptureStream(el) {
+    if (!el || ios) return false;
+    return typeof el.captureStream === 'function' || typeof el.mozCaptureStream === 'function';
+  }
+
+  function cancelVolumeRamp() {
+    if (rampRafId !== null) {
+      window.cancelAnimationFrame(rampRafId);
+      rampRafId = null;
+    }
+    if (rampTimerId !== null) {
+      window.clearTimeout(rampTimerId);
+      rampTimerId = null;
+    }
+  }
+
+  function rampElementVolume(targetVol, durationMs, onDone) {
+    cancelVolumeRamp();
+    if (!audioEl || ios || durationMs <= 0) {
+      if (audioEl && !ios) audioEl.volume = Math.max(0, Math.min(1, targetVol));
+      if (onDone) onDone();
+      return;
+    }
+    const startVol = audioEl.volume;
+    const endVol = Math.max(0, Math.min(1, targetVol));
+    if (Math.abs(endVol - startVol) < 0.005) {
+      audioEl.volume = endVol;
+      if (onDone) onDone();
+      return;
+    }
+    const startTs = performance.now();
+    // Use setTimeout fallback if tab is hidden (rAF is paused when backgrounded)
+    if (document.hidden) {
+      const steps = Math.max(2, Math.min(20, Math.round(durationMs / 40)));
+      let step = 0;
+      const tick = () => {
+        step += 1;
+        const t = Math.min(1, step / steps);
+        if (audioEl) audioEl.volume = startVol + (endVol - startVol) * t;
+        if (t >= 1) {
+          rampTimerId = null;
+          if (onDone) onDone();
+        } else {
+          rampTimerId = window.setTimeout(tick, Math.max(16, durationMs / steps));
+        }
+      };
+      rampTimerId = window.setTimeout(tick, Math.max(16, durationMs / steps));
+      return;
+    }
+
+    const stepFrame = (now) => {
+      const t = Math.min(1, (now - startTs) / durationMs);
+      // Equal-power-like smooth ease
+      const eased = t * t * (3 - 2 * t);
+      if (audioEl) {
+        audioEl.volume = Math.max(0, Math.min(1, startVol + (endVol - startVol) * eased));
+      }
+      if (t >= 1) {
+        rampRafId = null;
+        if (onDone) onDone();
+      } else {
+        rampRafId = window.requestAnimationFrame(stepFrame);
+      }
+    };
+    rampRafId = window.requestAnimationFrame(stepFrame);
+  }
+
+  function startPartyKeepalive() {
+    if (!keepaliveEl) return;
+    try {
+      if (!keepaliveEl.getAttribute('src')) {
+        keepaliveEl.src = SILENCE_KEEPALIVE_URL;
+      }
+      keepaliveEl.loop = true;
+      keepaliveEl.muted = false;
+      if (!ios) {
+        keepaliveEl.volume = 1.0; // digital-zero PCM WAV produces 0.000 silence while activating Chrome MediaSession service
+      }
+      const p = keepaliveEl.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
+    } catch (_) {
+      // Ignore keepalive errors
+    }
+  }
+
+  function stopPartyKeepalive() {
+    if (!keepaliveEl) return;
+    try {
+      keepaliveEl.pause();
+      keepaliveEl.removeAttribute('src');
+      keepaliveEl.load();
+    } catch (_) {
+      // Ignore
+    }
+  }
 
   function setStatus(next) {
     if (status === next) return;
@@ -118,12 +247,63 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     }
   }
 
+  function disconnectCaptureStream() {
+    if (captureStreamSource) {
+      try {
+        captureStreamSource.disconnect();
+      } catch (_) {
+        // Ignore
+      }
+      captureStreamSource = null;
+    }
+    captureStreamObj = null;
+  }
+
+  function tapCaptureStreamForAnalysis() {
+    if (partyMode || !audioEl || !audioCtx || !analysisFilterNode || !supportsCaptureStream(audioEl)) {
+      return false;
+    }
+    try {
+      const stream =
+        typeof audioEl.captureStream === 'function'
+          ? audioEl.captureStream()
+          : audioEl.mozCaptureStream();
+      if (!stream) return false;
+      const tracks = typeof stream.getAudioTracks === 'function' ? stream.getAudioTracks() : [];
+      if (tracks.length === 0 && audioEl.readyState < 2) {
+        return false;
+      }
+      if (captureStreamObj === stream && captureStreamSource) {
+        return true;
+      }
+      disconnectCaptureStream();
+      captureStreamObj = stream;
+      captureStreamSource = audioCtx.createMediaStreamSource(stream);
+      // Strictly parallel analysis branch only — NEVER connect to audioCtx.destination!
+      // Keeps <audio> 100% in the browser's native OS media pipeline for lock-screen continuity.
+      captureStreamSource.connect(analysisFilterNode);
+      routingMode = 'capture-stream';
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function bindAudioEvents(el) {
     el.addEventListener('playing', () => {
       if (el !== audioEl || partyMode) return;
       reconnectAttempt = 0;
       clearTimers();
       setStatus('playing');
+      // Smooth 90ms click-free fade-in on stream start / station switch
+      if (!ios) {
+        rampElementVolume(currentVolume, 90);
+      }
+      // Attach non-hijacking parallel captureStream analysis tap once media tracks exist
+      if (analysisReady && supportsCaptureStream(el) && !document.hidden) {
+        ensureAudioContextRunning();
+        tapCaptureStreamForAnalysis();
+      }
     });
 
     el.addEventListener('timeupdate', () => {
@@ -175,6 +355,8 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
 
   function startStream(mount, { preserveGrace = false } = {}) {
     if (!audioEl || !mount || partyMode) return;
+    setAudioSessionPlayback();
+    cancelVolumeRamp();
     streamGen += 1;
     const gen = streamGen;
     clearTimers({ keepSignalGrace: preserveGrace });
@@ -184,22 +366,28 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     }
     armSignalLostGrace();
 
+    disconnectCaptureStream();
+
     isSwitching = true;
     try {
+      // Tear down any previous HTTP stream socket cleanly before opening the new mount
+      audioEl.pause();
+      audioEl.removeAttribute('src');
+      audioEl.load();
+      if (!ios) {
+        // Start near zero for click-free fade-in when 'playing' fires
+        audioEl.volume = 0.001;
+      }
       audioEl.src = cacheBustedURL(mount);
       audioEl.load();
     } finally {
       isSwitching = false;
     }
 
-    if (!ios) {
-      audioEl.volume = currentVolume;
-    }
     armStallWatchdog();
     const p = audioEl.play();
     if (p && typeof p.catch === 'function') {
       p.catch((err) => {
-        // Ignore stale play() rejections from superseded station switches or benign load() aborts
         if (gen !== streamGen || !shouldPlay) return;
         if (err && err.name === 'AbortError') return;
         scheduleReconnect({ quiet: true });
@@ -207,14 +395,6 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     }
   }
 
-  /**
-   * Synchronously creates & resumes AudioContext inside a user gesture.
-   * Only called when visualizer is enabled.
-   * Audio routing keeps speaker playback completely untouched:
-   *   sourceNode ---> audioCtx.destination  (direct main playback path)
-   *   sourceNode ---> analysisFilterNode ---> analysisGainNode ---> analyserNode (parallel analysis branch)
-   * Butterchurn taps `analysisGainNode` so per-station EQ & headroom never alter speaker output.
-   */
   function applyEQParamsToNode(node, eq) {
     if (!node || !eq) return;
     try {
@@ -244,50 +424,88 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     }
   }
 
+  function ensureAnalysisNodes() {
+    if (!audioCtx) return;
+    if (!analyserNode) {
+      analyserNode = audioCtx.createAnalyser();
+      analyserNode.fftSize = 512;
+      // Snappy 0.28 smoothing captures crisp kick/snare transients cleanly
+      analyserNode.smoothingTimeConstant = 0.28;
+    }
+    if (!analysisFilterNode) {
+      analysisFilterNode = audioCtx.createBiquadFilter();
+      applyEQParamsToNode(analysisFilterNode, currentAnalysisEQ);
+    }
+    if (!analysisGainNode) {
+      analysisGainNode = audioCtx.createGain();
+      analysisGainNode.gain.value = currentAnalysisGain;
+      analysisFilterNode.connect(analysisGainNode);
+      analysisGainNode.connect(analyserNode);
+    }
+  }
+
+  /**
+   * Synchronously prepares Web Audio analysis inside a user gesture WITHOUT hijacking
+   * <audio>'s native OS playback pipeline on mobile:
+   *  - Android Chrome / Desktop Chrome / Firefox: uses non-hijacking `captureStream()`
+   *    into `createMediaStreamSource()` -> analysis branch only (never touches destination).
+   *  - iOS Safari: keeps `<audio>` 100% unbound so iOS native lock-screen playback NEVER stops;
+   *    still provides AudioContext for Butterchurn rendering while screen is awake.
+   *  - Legacy desktop without captureStream: falls back to `createMediaElementSource`.
+   */
   function attachWebAudioSync() {
-    if (webAudioBound || !audioEl) {
+    if (analysisReady && audioCtx && audioCtx.state !== 'closed') {
       ensureAudioContextRunning();
+      if (supportsCaptureStream(audioEl) && !captureStreamSource && audioEl && !audioEl.paused) {
+        tapCaptureStreamForAnalysis();
+      }
       return analyserNode;
     }
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return null;
 
     try {
-      audioCtx = new Ctx();
-      analyserNode = audioCtx.createAnalyser();
-      analyserNode.fftSize = 512;
-      // Lower smoothing preserves punchy kick/snare & soft lo-fi/dub transients for onset detection
-      analyserNode.smoothingTimeConstant = 0.4;
+      if (!audioCtx || audioCtx.state === 'closed') {
+        audioCtx = new Ctx();
+      }
+      ensureAnalysisNodes();
 
-      analysisFilterNode = audioCtx.createBiquadFilter();
-      applyEQParamsToNode(analysisFilterNode, currentAnalysisEQ);
+      if (ios) {
+        // NEVER bind <audio> via createMediaElementSource on iOS Safari —
+        // doing so causes iOS WebKit to kill audio when the screen locks!
+        webAudioBound = false;
+        routingMode = 'native-ios-unbound';
+      } else if (supportsCaptureStream(audioEl)) {
+        // Non-hijacking parallel stream tap — <audio> plays natively through OS media pipeline!
+        webAudioBound = false;
+        routingMode = 'capture-stream';
+        if (audioEl && !audioEl.paused) {
+          tapCaptureStreamForAnalysis();
+        }
+      } else if (audioEl && !webAudioBound) {
+        sourceNode = audioCtx.createMediaElementSource(audioEl);
+        sourceNode.connect(audioCtx.destination);
+        sourceNode.connect(analysisFilterNode);
+        webAudioBound = true;
+        routingMode = 'media-element';
+      }
 
-      analysisGainNode = audioCtx.createGain();
-      analysisGainNode.gain.value = currentAnalysisGain;
-
-      sourceNode = audioCtx.createMediaElementSource(audioEl);
-      // Direct path to speakers (completely untouched by analysis EQ or gain)
-      sourceNode.connect(audioCtx.destination);
-      // Parallel analysis branch feeding Butterchurn + AnalyserNode only
-      sourceNode.connect(analysisFilterNode);
-      analysisFilterNode.connect(analysisGainNode);
-      analysisGainNode.connect(analyserNode);
-
-      webAudioBound = true;
-
+      analysisReady = true;
       ensureAudioContextRunning();
       if (onAnalyserChange) onAnalyserChange(analyserNode);
       if (onAudioGraphChange) {
         onAudioGraphChange({
           context: audioCtx,
           analyser: analyserNode,
-          source: sourceNode,
+          source: sourceNode || captureStreamSource || analysisFilterNode,
           analysisNode: analysisGainNode,
         });
       }
       return analyserNode;
     } catch (_) {
       webAudioBound = false;
+      analysisReady = false;
+      routingMode = 'unbound';
       analysisFilterNode = null;
       analysisGainNode = null;
       analyserNode = null;
@@ -299,11 +517,8 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     }
   }
 
-  /**
-   * Smoothly adjusts sensitivity/headroom on the parallel analysis branch without affecting speaker output.
-   */
   function setAnalysisGain(gain) {
-    const clamped = Math.max(0.2, Math.min(2.0, Number(gain) || 0.56));
+    const clamped = Math.max(0.25, Math.min(2.2, Number(gain) || 0.84));
     currentAnalysisGain = clamped;
     if (analysisGainNode && audioCtx) {
       try {
@@ -314,9 +529,6 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     }
   }
 
-  /**
-   * Shapes the parallel analysis branch EQ per station genre so the right instrument drives visuals.
-   */
   function setAnalysisEQ(eq) {
     if (!eq || typeof eq !== 'object') return;
     currentAnalysisEQ = {
@@ -331,15 +543,18 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   }
 
   /**
-   * Detaches Web Audio completely by closing AudioContext and replacing the
-   * <audio> element with a fresh unbound element so iOS Safari can resume
-   * native lock-screen / background playback cleanly.
+   * Detaches Web Audio completely. If `<audio>` was never hijacked (captureStream / iOS native),
+   * simply closes the analysis AudioContext WITHOUT interrupting `<audio>` playback!
+   * Only replaces `<audio>` if `createMediaElementSource` had bound it.
    */
   function detachWebAudio() {
-    if (!webAudioBound && !audioCtx) return;
+    if (!analysisReady && !webAudioBound && !audioCtx) return;
 
+    const wasBoundElement = webAudioBound;
     const wasPlaying = shouldPlay;
     const mount = currentMount;
+
+    disconnectCaptureStream();
 
     if (sourceNode) {
       try {
@@ -382,13 +597,15 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
       audioCtx = null;
     }
     webAudioBound = false;
+    analysisReady = false;
+    routingMode = 'unbound';
+
     if (onAnalyserChange) onAnalyserChange(null);
     if (onAudioGraphChange) {
       onAudioGraphChange({ context: null, analyser: null, source: null, analysisNode: null });
     }
 
-    // Replace the <audio> element to break its permanent Web Audio binding.
-    if (audioEl) {
+    if (wasBoundElement && audioEl) {
       streamGen += 1;
       isSwitching = true;
       try {
@@ -411,11 +628,11 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
       audioEl.replaceWith(fresh);
       audioEl = fresh;
       bindAudioEvents(audioEl);
-    }
 
-    if (wasPlaying && mount) {
-      shouldPlay = true;
-      startStream(mount);
+      if (wasPlaying && mount) {
+        shouldPlay = true;
+        startStream(mount);
+      }
     }
   }
 
@@ -430,22 +647,43 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
 
   function initMediaSession() {
     if (!('mediaSession' in navigator)) return;
-    try {
-      navigator.mediaSession.setActionHandler('play', () => {
-        if (currentMount) {
-          shouldPlay = true;
-          startStream(currentMount);
-        }
-      });
-      navigator.mediaSession.setActionHandler('pause', () => {
-        pause();
-      });
-      navigator.mediaSession.setActionHandler('stop', () => {
-        pause();
-      });
-    } catch (_) {
-      // Ignore unsupported actions
-    }
+    const setHandler = (action, fn) => {
+      try {
+        navigator.mediaSession.setActionHandler(action, fn);
+      } catch (_) {
+        // Ignore unsupported actions
+      }
+    };
+    setHandler('play', () => {
+      if (onMediaSessionAction) {
+        onMediaSessionAction('play');
+        return;
+      }
+      if (currentMount) {
+        shouldPlay = true;
+        startStream(currentMount);
+      }
+    });
+    setHandler('pause', () => {
+      if (onMediaSessionAction) {
+        onMediaSessionAction('pause');
+        return;
+      }
+      pause();
+    });
+    setHandler('stop', () => {
+      if (onMediaSessionAction) {
+        onMediaSessionAction('stop');
+        return;
+      }
+      pause();
+    });
+    setHandler('previoustrack', () => {
+      if (onMediaSessionAction) onMediaSessionAction('previoustrack');
+    });
+    setHandler('nexttrack', () => {
+      if (onMediaSessionAction) onMediaSessionAction('nexttrack');
+    });
   }
 
   initMediaSession();
@@ -470,9 +708,8 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   }
 
   /**
-   * Synchronously prepares AudioContext + master GainNode + analysis branch inside a
-   * user tap/click handler BEFORE any await (required for iOS Safari gesture unlock).
-   * Never disturbs normal <audio> playback if Secure Context / AudioWorklet is unavailable.
+   * Synchronously prepares AudioContext + master GainNode + analysis branch + silent
+   * same-origin keepalive <audio> inside a user tap/click handler BEFORE any await.
    */
   function enterPartyModeSync() {
     const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -486,14 +723,7 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
       };
     }
 
-    // Safari 17+: bypass hardware mute switch for Web Audio playback
-    try {
-      if (navigator.audioSession && 'type' in navigator.audioSession) {
-        navigator.audioSession.type = 'playback';
-      }
-    } catch (_) {
-      // Ignore unsupported audioSession API
-    }
+    setAudioSessionPlayback();
 
     let createdFreshCtx = false;
     if (!audioCtx || audioCtx.state === 'closed') {
@@ -520,26 +750,17 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
       };
     }
 
-    // Ensure analysis branch exists without permanently binding <audio> if unbound
-    let graphCreated = false;
-    if (!analyserNode || !analysisFilterNode || !analysisGainNode) {
-      analyserNode = audioCtx.createAnalyser();
-      analyserNode.fftSize = 512;
-      analyserNode.smoothingTimeConstant = 0.4;
+    const hadGraph = Boolean(analyserNode && analysisFilterNode && analysisGainNode);
+    ensureAnalysisNodes();
+    analysisReady = true;
 
-      analysisFilterNode = audioCtx.createBiquadFilter();
-      applyEQParamsToNode(analysisFilterNode, currentAnalysisEQ);
-
-      analysisGainNode = audioCtx.createGain();
-      analysisGainNode.gain.value = currentAnalysisGain;
-
-      analysisFilterNode.connect(analysisGainNode);
-      analysisGainNode.connect(analyserNode);
-      graphCreated = true;
-    }
+    // Disconnect captureStream tap while in Party Mode (Party worklet feeds analysis directly)
+    disconnectCaptureStream();
 
     // Pause and unload normal <audio> Icecast element cleanly
     partyMode = true;
+    routingMode = 'party-worklet';
+    cancelVolumeRamp();
     streamGen += 1;
     clearTimers();
     if (audioEl) {
@@ -557,13 +778,21 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
 
     disconnectPartyNodes();
     partyMasterGain = audioCtx.createGain();
-    partyMasterGain.gain.value = ios ? 1.0 : currentVolume;
+    const targetGain = ios ? 1.0 : currentVolume;
+    const now = audioCtx.currentTime;
+    try {
+      partyMasterGain.gain.setValueAtTime(0.0001, now);
+      partyMasterGain.gain.linearRampToValueAtTime(targetGain, now + 0.06);
+    } catch (_) {
+      partyMasterGain.gain.value = targetGain;
+    }
     partyMasterGain.connect(audioCtx.destination);
 
-    // Synchronous resume() directly inside user gesture
+    // Synchronous resume() + silent keepalive <audio> inside user gesture for Android/iOS MediaSession
     ensureAudioContextRunning();
+    startPartyKeepalive();
 
-    if (createdFreshCtx || graphCreated) {
+    if (createdFreshCtx || !hadGraph) {
       if (onAnalyserChange) onAnalyserChange(analyserNode);
       if (onAudioGraphChange) {
         onAudioGraphChange({
@@ -597,11 +826,11 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   }
 
   function exitPartyMode({ resumeNormal = true, withWebAudio = false, detachForTouch = false } = {}) {
+    stopPartyKeepalive();
     disconnectPartyNodes();
     partyMode = false;
 
     if (detachForTouch || !withWebAudio) {
-      // Full Web Audio teardown & <audio> replacement (restores native iOS lock-screen playback)
       shouldPlay = false;
       detachWebAudio();
       if (resumeNormal && currentMount) {
@@ -612,8 +841,13 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
       return;
     }
 
-    // Keep AudioContext alive for Butterchurn when returning to normal <audio> with visualizer ON
-    if (audioCtx && !webAudioBound && audioEl) {
+    // Returning to Normal Mode with visualizer ON:
+    // Use captureStream / unbound iOS path (never hijack <audio> on mobile!)
+    if (ios) {
+      routingMode = 'native-ios-unbound';
+    } else if (supportsCaptureStream(audioEl)) {
+      routingMode = 'capture-stream';
+    } else if (audioCtx && !webAudioBound && audioEl) {
       try {
         sourceNode = audioCtx.createMediaElementSource(audioEl);
         sourceNode.connect(audioCtx.destination);
@@ -621,6 +855,7 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
           sourceNode.connect(analysisFilterNode);
         }
         webAudioBound = true;
+        routingMode = 'media-element';
         if (onAudioGraphChange) {
           onAudioGraphChange({
             context: audioCtx,
@@ -630,7 +865,6 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
           });
         }
       } catch (_) {
-        // Fall back to clean detach + re-attach if binding fails
         shouldPlay = false;
         detachWebAudio();
       }
@@ -649,16 +883,10 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     setStatus(next);
   }
 
-  /**
-   * Synchronously unlocks Safari audioSession and calls audioCtx.resume() inside a user tap.
-   */
   function resumePartyAudioSync() {
-    try {
-      if (navigator.audioSession && 'type' in navigator.audioSession) {
-        navigator.audioSession.type = 'playback';
-      }
-    } catch (_) {
-      // Ignore unsupported audioSession API
+    setAudioSessionPlayback();
+    if (partyMode) {
+      startPartyKeepalive();
     }
     if (!audioCtx || audioCtx.state === 'closed') {
       return Promise.resolve(false);
@@ -672,13 +900,25 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
       .catch(() => false);
   }
 
+  // Visibility lifecycle:
+  // - In Normal Mode with non-hijacking routing (capture-stream or native-ios-unbound),
+  //   suspend analysis AudioContext while screen is locked/hidden (saves battery, NEVER touches <audio>!)
+  //   and resume cleanly when screen wakes.
+  // - In Party Mode (or legacy media-element routing), NEVER suspend AudioContext on hide!
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && (shouldPlay || partyMode)) {
+    if (document.hidden) {
+      if (!partyMode && !webAudioBound && audioCtx && audioCtx.state === 'running') {
+        audioCtx.suspend().catch(() => {});
+      }
+    } else if (shouldPlay || partyMode) {
       ensureAudioContextRunning();
+      if (!partyMode && analysisReady && supportsCaptureStream(audioEl) && audioEl && !audioEl.paused) {
+        tapCaptureStreamForAnalysis();
+      }
     }
   });
 
-  // Safety net for mobile Safari/Chrome if AudioContext enters 'suspended' or 'interrupted'
+  // Safety net if AudioContext enters 'suspended' or 'interrupted'
   const resumeOnGesture = () => {
     if (shouldPlay || partyMode) {
       ensureAudioContextRunning();
@@ -687,11 +927,31 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   window.addEventListener('pointerdown', resumeOnGesture, { passive: true });
   window.addEventListener('keydown', resumeOnGesture, { passive: true });
 
+  // Fast dead-connection teardown on tab close/reload so Icecast drops the listener immediately
+  window.addEventListener('pagehide', () => {
+    cancelVolumeRamp();
+    clearTimers();
+    stopPartyKeepalive();
+    if (audioEl) {
+      isSwitching = true;
+      try {
+        audioEl.pause();
+        audioEl.removeAttribute('src');
+        audioEl.load();
+      } catch (_) {
+        // Ignore
+      } finally {
+        isSwitching = false;
+      }
+    }
+  });
+
   function play(mount, { withWebAudio = false } = {}) {
     if (mount) currentMount = mount;
     if (!currentMount || partyMode) return;
     shouldPlay = true;
     reconnectAttempt = 0;
+    setAudioSessionPlayback();
 
     if (withWebAudio) {
       attachWebAudioSync();
@@ -699,23 +959,75 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     startStream(currentMount);
   }
 
-  function pause() {
-    if (partyMode) return;
+  function immediateHardPause() {
+    cancelVolumeRamp();
     streamGen += 1;
     shouldPlay = false;
     clearTimers();
+    disconnectCaptureStream();
     if (audioEl) {
       isSwitching = true;
       try {
         audioEl.pause();
-        // Drop live buffer so resuming catches up to live edge.
+        // Drop live buffer & close Icecast HTTP stream cleanly so listener count updates immediately
         audioEl.removeAttribute('src');
         audioEl.load();
+        if (!ios) audioEl.volume = currentVolume;
       } finally {
         isSwitching = false;
       }
     }
     setStatus('paused');
+  }
+
+  function pause({ rampMs = 90 } = {}) {
+    if (partyMode) return;
+    shouldPlay = false;
+    clearTimers();
+    if (!audioEl || ios || audioEl.paused || rampMs <= 0) {
+      immediateHardPause();
+      return;
+    }
+    rampElementVolume(0.001, rampMs, () => {
+      if (!shouldPlay && !partyMode) {
+        immediateHardPause();
+      }
+    });
+  }
+
+  /**
+   * Smoothly fades out audio over durationMs (used by Sleep Timer) and invokes onComplete.
+   * Restores saved currentVolume after pause so subsequent playback isn't muted.
+   */
+  function fadeOutAndPause(durationMs = 2400, onComplete) {
+    const ms = Math.max(150, Number(durationMs) || 2400);
+    if (partyMode && partyMasterGain && audioCtx && !ios) {
+      try {
+        const now = audioCtx.currentTime;
+        partyMasterGain.gain.cancelScheduledValues(now);
+        partyMasterGain.gain.setValueAtTime(Math.max(0.0001, partyMasterGain.gain.value), now);
+        partyMasterGain.gain.linearRampToValueAtTime(0.0001, now + ms / 1000);
+      } catch (_) {
+        // Ignore ramp errors
+      }
+      cancelVolumeRamp();
+      rampTimerId = window.setTimeout(() => {
+        rampTimerId = null;
+        if (onComplete) onComplete();
+      }, ms);
+      return;
+    }
+    if (!partyMode && audioEl && !audioEl.paused && !ios) {
+      shouldPlay = false;
+      clearTimers();
+      rampElementVolume(0.001, ms, () => {
+        immediateHardPause();
+        if (onComplete) onComplete();
+      });
+      return;
+    }
+    immediateHardPause();
+    if (onComplete) onComplete();
   }
 
   function togglePlay({ withWebAudio = false } = {}) {
@@ -741,6 +1053,7 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   }
 
   function setVolume(vol) {
+    cancelVolumeRamp();
     currentVolume = Math.max(0, Math.min(1, Number(vol) || 0));
     if (!ios && audioEl) {
       audioEl.volume = currentVolume;
@@ -756,9 +1069,10 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
 
   function updateMediaSessionMetadata(station, nowPlaying, siteName) {
     if (!('mediaSession' in navigator) || typeof window.MediaMetadata !== 'function') return;
-    const title = (nowPlaying && nowPlaying.title) || (station ? station.name : siteName);
-    const artist = (nowPlaying && nowPlaying.artist) || siteName;
-    const album = (nowPlaying && nowPlaying.album) || (station ? `${siteName} — ${station.name}` : siteName);
+    const parts = normalizeTrackParts(nowPlaying);
+    const title = parts.title || (station ? station.name : siteName);
+    const artist = parts.artist || (station ? `${siteName} — ${station.name}` : siteName);
+    const album = station ? `${siteName} — ${station.name}` : siteName;
     const artwork = [];
 
     if (nowPlaying && nowPlaying.cover) {
@@ -767,6 +1081,17 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
         artwork.push({ src: absUrl, sizes: '300x300', type: 'image/webp' });
       } catch (_) {
         // Ignore invalid URL
+      }
+    }
+    // Always provide official radio muega cicada icon fallback artwork
+    if (artwork.length === 0) {
+      try {
+        artwork.push(
+          { src: new URL('/icons/icon-512.png', window.location.origin).href, sizes: '512x512', type: 'image/png' },
+          { src: new URL('/icons/icon-192.png', window.location.origin).href, sizes: '192x192', type: 'image/png' },
+        );
+      } catch (_) {
+        // Ignore
       }
     }
 
@@ -785,6 +1110,7 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
   return {
     play,
     pause,
+    fadeOutAndPause,
     togglePlay,
     switchStation,
     setMount,
@@ -802,7 +1128,10 @@ export function createAudioEngine({ slotEl, onStatusChange, onAnalyserChange, on
     getStatus: () => status,
     isPlaying: () => shouldPlay || partyMode,
     isPartyMode: () => partyMode,
-    getAnalyser: () => analyserNode,
+    isWebAudioBound: () => webAudioBound,
+    getRoutingMode: () => routingMode,
     getAudioContext: () => audioCtx,
+    getAnalyser: () => analyserNode,
+    getVolume: () => currentVolume,
   };
 }

@@ -31,7 +31,11 @@ const (
 	MaxAbsTrackGainDB = 20.0
 )
 
-var eburIntegratedRe = regexp.MustCompile(`(?m)^\s*I:\s*(-?\d+(?:\.\d+)?)\s*LUFS\s*$`)
+var (
+	eburIntegratedRe = regexp.MustCompile(`(?m)^\s*I:\s*(-?\d+(?:\.\d+)?)\s*LUFS\s*$`)
+	eburLRARe        = regexp.MustCompile(`(?m)^\s*LRA:\s*(-?\d+(?:\.\d+)?)\s*LU\s*$`)
+	eburFrameRe      = regexp.MustCompile(`t:\s*(\d+(?:\.\d+)?)\s+.*?M:\s*(-?\d+(?:\.\d+)?)`)
+)
 
 var (
 	ErrPathOutsideRoot = errors.New("path resolves outside radio root directory")
@@ -53,6 +57,19 @@ type ProbeResult struct {
 	Artist      string
 	Title       string
 	Album       string
+	BPM         *float64
+	CamelotKey  string
+}
+
+// AcousticAnalysis holds single-pass loudness, cue, intro/outro, and energy measurements.
+type AcousticAnalysis struct {
+	IntegratedLUFS float64
+	TrackGainDB    float64
+	CueInSec       float64
+	CueOutSec      float64
+	IntroSec       float64
+	OutroSec       float64
+	Energy         float64
 }
 
 // Result holds the full enrichment result for a track.
@@ -64,6 +81,13 @@ type Result struct {
 	Album       string
 	CoverHash   string
 	TrackGainDB *float64
+	CueInSec    *float64
+	CueOutSec   *float64
+	IntroSec    *float64
+	OutroSec    *float64
+	Energy      *float64
+	BPM         *float64
+	CamelotKey  string
 }
 
 // Job represents a single track enrichment job for the bounded worker pool.
@@ -294,8 +318,8 @@ func ValidatePathInRoot(rootDir, targetPath string) (string, error) {
 	return resolvedTarget, nil
 }
 
-// ProcessTrack probes duration/tags, computes R128 track gain (-18 LUFS target),
-// and extracts (or reuses cached) 300x300 WebP cover.
+// ProcessTrack probes duration/tags/BPM/key, performs single-pass acoustic analysis
+// (R128 track gain, cue-in/cue-out, intro/outro, energy), and extracts (or reuses cached) 300x300 WebP cover.
 func (e *Extractor) ProcessTrack(ctx context.Context, track store.Track) (Result, error) {
 	cleanPath, err := ValidatePathInRoot(e.radioRoot, track.AbsPath)
 	if err != nil {
@@ -304,23 +328,48 @@ func (e *Extractor) ProcessTrack(ctx context.Context, track store.Track) (Result
 
 	res := Result{TrackID: track.ID}
 
-	if track.DurationSec <= 0 || track.Artist == "" || track.Artist == "Unknown Artist" {
+	needProbe := track.DurationSec <= 0 || track.Artist == "" || track.Artist == "Unknown Artist" || (track.BPM == nil && track.CamelotKey == "" && track.CueInSec == nil)
+	if needProbe {
 		if probed, err := e.Probe(ctx, cleanPath); err == nil {
 			res.DurationSec = probed.DurationSec
 			res.Artist = probed.Artist
 			res.Title = probed.Title
 			res.Album = probed.Album
+			res.BPM = probed.BPM
+			res.CamelotKey = probed.CamelotKey
 		}
-	} else {
+	}
+	if res.DurationSec <= 0 {
 		res.DurationSec = track.DurationSec
 	}
 
-	if track.TrackGainDB != nil {
+	if track.TrackGainDB != nil && track.CueInSec != nil && track.CueOutSec != nil {
 		v := *track.TrackGainDB
 		res.TrackGainDB = &v
+		ci := *track.CueInSec
+		co := *track.CueOutSec
+		res.CueInSec = &ci
+		res.CueOutSec = &co
+		res.IntroSec = track.IntroSec
+		res.OutroSec = track.OutroSec
+		res.Energy = track.Energy
 	} else if e.ffmpegBin != "" {
-		if gainDB, err := e.MeasureR128Gain(ctx, cleanPath); err == nil {
-			res.TrackGainDB = &gainDB
+		if analysis, err := e.AnalyzeAudio(ctx, cleanPath, res.DurationSec); err == nil {
+			g := analysis.TrackGainDB
+			ci := analysis.CueInSec
+			co := analysis.CueOutSec
+			inS := analysis.IntroSec
+			outS := analysis.OutroSec
+			en := analysis.Energy
+			res.TrackGainDB = &g
+			res.CueInSec = &ci
+			res.CueOutSec = &co
+			res.IntroSec = &inS
+			res.OutroSec = &outS
+			res.Energy = &en
+		} else if track.TrackGainDB != nil {
+			v := *track.TrackGainDB
+			res.TrackGainDB = &v
 		}
 	}
 
@@ -333,6 +382,182 @@ func (e *Extractor) ProcessTrack(ctx context.Context, track store.Track) (Result
 	}
 
 	return res, nil
+}
+
+// AnalyzeAudio runs a single-pass `ffmpeg -af ebur128=framelog=verbose` over the track
+// to compute integrated loudness gain (-18 LUFS), cue-in/cue-out silence bounds,
+// natural intro/outro ramp lengths, and normalized perceptual energy.
+func (e *Extractor) AnalyzeAudio(ctx context.Context, targetPath string, durationSec float64) (AcousticAnalysis, error) {
+	if e.ffmpegBin == "" {
+		return AcousticAnalysis{}, fmt.Errorf("ffmpeg: %w", ErrBinaryNotFound)
+	}
+	cleanPath, err := ValidatePathInRoot(e.radioRoot, targetPath)
+	if err != nil {
+		return AcousticAnalysis{}, err
+	}
+
+	timeout := DefaultR128Timeout
+	if e.cmdTimeout > timeout {
+		timeout = e.cmdTimeout
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(
+		cctx,
+		e.ffmpegBin,
+		"-nostdin",
+		"-hide_banner",
+		"-loglevel", "info",
+		"-protocol_whitelist", "file",
+		"-i", "file:"+cleanPath,
+		"-vn", "-sn", "-dn",
+		"-af", "ebur128=framelog=verbose",
+		"-f", "null",
+		"-",
+	)
+	cmd.Env = BuildCleanEnv()
+
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		return AcousticAnalysis{}, fmt.Errorf("ffmpeg ebur128 analysis failed: %w", err)
+	}
+
+	analysis, ok := ParseEbur128Verbose(stderr.Bytes(), durationSec)
+	if !ok {
+		return AcousticAnalysis{}, errors.New("ebur128 acoustic analysis summary not found")
+	}
+	return analysis, nil
+}
+
+type loudnessFrame struct {
+	tSec float64
+	mLU  float64
+}
+
+// ParseEbur128Verbose parses single-pass `ffmpeg -af ebur128=framelog=verbose` stderr output
+// into loudness gain, cue-in/cue-out timestamps, intro/outro durations, and energy (0..1).
+func ParseEbur128Verbose(stderr []byte, durationSec float64) (AcousticAnalysis, bool) {
+	lufs, gainDB, ok := ParseEbur128Output(stderr)
+	if !ok {
+		return AcousticAnalysis{}, false
+	}
+
+	text := string(stderr)
+	var lra float64 = 7.0
+	if idx := strings.LastIndex(text, "Summary:"); idx >= 0 {
+		if m := eburLRARe.FindStringSubmatch(text[idx:]); len(m) == 2 {
+			if v, err := strconv.ParseFloat(m[1], 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 {
+				lra = v
+			}
+		}
+	}
+
+	rawMatches := eburFrameRe.FindAllStringSubmatch(text, -1)
+	frames := make([]loudnessFrame, 0, len(rawMatches))
+	peakM := -70.0
+	for _, m := range rawMatches {
+		if len(m) != 3 {
+			continue
+		}
+		ts, err1 := strconv.ParseFloat(m[1], 64)
+		mVal, err2 := strconv.ParseFloat(m[2], 64)
+		if err1 != nil || err2 != nil || math.IsNaN(ts) || math.IsNaN(mVal) {
+			continue
+		}
+		frames = append(frames, loudnessFrame{tSec: ts, mLU: mVal})
+		if mVal > peakM {
+			peakM = mVal
+		}
+	}
+
+	totalDur := durationSec
+	if len(frames) > 0 && frames[len(frames)-1].tSec > totalDur {
+		totalDur = frames[len(frames)-1].tSec
+	}
+
+	// Normalized energy (0.0 .. 1.0): combines integrated loudness density and dynamic range.
+	// -26 LUFS => ~0.15 (chill ambient), -14 LUFS => ~0.75, -8 LUFS => ~0.95 (high energy).
+	loudScore := clamp01((lufs + 30.0) / 22.0)
+	dynBoost := clamp01(1.0 - (lra / 22.0)) // tighter LRA = denser sustained energy
+	energy := math.Round(clamp01(loudScore*0.78+dynBoost*0.22)*1000) / 1000
+
+	cueIn := 0.0
+	cueOut := totalDur
+	introSec := 2.0
+	outroSec := 4.0
+
+	if len(frames) >= 4 && totalDur > 0 {
+		// Threshold for audible music start/end relative to track loudness (never higher than -32 LUFS).
+		inThresh := math.Max(-44.0, math.Min(-32.0, lufs-22.0))
+		outThresh := math.Max(-42.0, math.Min(-30.0, lufs-20.0))
+		bodyThresh := math.Max(-32.0, lufs-5.0)
+
+		// Find cue-in: first frame crossing inThresh, stepped back 0.15s for attack preservation.
+		for _, f := range frames {
+			if f.mLU >= inThresh {
+				cueIn = math.Max(0, f.tSec-0.15)
+				break
+			}
+		}
+		if cueIn > totalDur*0.18 {
+			cueIn = 0
+		}
+
+		// Find cue-out: last frame above outThresh, stepped forward 0.25s for natural tail.
+		for i := len(frames) - 1; i >= 0; i-- {
+			if frames[i].mLU >= outThresh {
+				cueOut = math.Min(totalDur, frames[i].tSec+0.25)
+				break
+			}
+		}
+		if cueOut <= cueIn+6.0 {
+			cueOut = totalDur
+		}
+
+		// Intro length: time from cueIn until track reaches full body loudness (lufs - 5 dB).
+		for _, f := range frames {
+			if f.tSec >= cueIn && f.mLU >= bodyThresh {
+				introSec = f.tSec - cueIn
+				break
+			}
+		}
+		introSec = math.Round(math.Max(1.0, math.Min(12.0, introSec))*100) / 100
+
+		// Outro length: duration from last full-body loudness frame until cueOut.
+		lastBodyT := cueOut - 3.0
+		for i := len(frames) - 1; i >= 0; i-- {
+			if frames[i].tSec <= cueOut && frames[i].mLU >= bodyThresh {
+				lastBodyT = frames[i].tSec
+				break
+			}
+		}
+		outroSec = math.Round(math.Max(2.0, math.Min(14.0, cueOut-lastBodyT))*100) / 100
+		cueIn = math.Round(cueIn*100) / 100
+		cueOut = math.Round(cueOut*100) / 100
+	}
+
+	return AcousticAnalysis{
+		IntegratedLUFS: lufs,
+		TrackGainDB:    gainDB,
+		CueInSec:       cueIn,
+		CueOutSec:      cueOut,
+		IntroSec:       introSec,
+		OutroSec:       outroSec,
+		Energy:         energy,
+	}, true
+}
+
+func clamp01(v float64) float64 {
+	if math.IsNaN(v) || v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
 }
 
 // MeasureR128Gain calculates integrated loudness via `ffmpeg -af ebur128=framelog=quiet`
@@ -433,7 +658,7 @@ func (e *Extractor) Probe(ctx context.Context, targetPath string) (ProbeResult, 
 		e.ffprobeBin,
 		"-v", "error",
 		"-protocol_whitelist", "file",
-		"-show_entries", "format=duration:format_tags=artist,title,album:stream_tags=artist,title,album",
+		"-show_entries", "format=duration:format_tags=artist,album_artist,title,album,bpm,tbpm,initialkey,key,tkey:stream_tags=artist,album_artist,title,album,bpm,tbpm,initialkey,key,tkey",
 		"-of", "json",
 		"file:"+cleanPath,
 	)
@@ -491,6 +716,19 @@ func ParseFFprobeOutput(raw []byte) (ProbeResult, error) {
 			case "album":
 				if res.Album == "" {
 					res.Album = val
+				}
+			case "bpm", "tbpm":
+				if res.BPM == nil {
+					if v, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 40 && v <= 260 {
+						rounded := math.Round(v*10) / 10
+						res.BPM = &rounded
+					}
+				}
+			case "initialkey", "key", "tkey":
+				if res.CamelotKey == "" {
+					if cam := metadata.NormalizeCamelotKey(val); cam != "" {
+						res.CamelotKey = cam
+					}
 				}
 			}
 		}

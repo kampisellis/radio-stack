@@ -62,8 +62,8 @@
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
-  min-width: 390px;
-  max-width: min(520px, calc(100vw - 32px));
+  min-width: 420px;
+  max-width: min(540px, calc(100vw - 32px));
   display: none;
   flex-direction: column;
   border: 1px solid var(--theme-color);
@@ -116,21 +116,27 @@
 .channel-option-main {
   display: flex;
   align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 10px;
+  flex-wrap: nowrap;
+  gap: 10px;
   min-width: 0;
   flex: 1;
+  overflow: hidden;
 }
 
 .channel-option-name {
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .channel-option-desc {
   font-size: 11px;
   font-weight: 400;
   letter-spacing: 0.01em;
-  opacity: 0.82;
+  opacity: 0.84;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .channel-option.active::after {
@@ -172,7 +178,8 @@
 }
 
 .top-action-btn:hover,
-.top-action-btn.party-active {
+.top-action-btn.party-active,
+.top-action-btn.sync-open {
   background-color: var(--theme-color);
   color: #000000;
 }
@@ -191,7 +198,9 @@ body.viz-mode-hybrid #listeners-container {
 }
 
 body.viz-mode-fluid .top-action-btn.party-active,
-body.viz-mode-hybrid .top-action-btn.party-active {
+body.viz-mode-hybrid .top-action-btn.party-active,
+body.viz-mode-fluid .top-action-btn.sync-open,
+body.viz-mode-hybrid .top-action-btn.sync-open {
   background-color: var(--theme-color);
   color: #000000;
 }
@@ -200,6 +209,131 @@ body.viz-mode-fluid .top-action-btn.party-busy,
 body.viz-mode-hybrid .top-action-btn.party-busy {
   background-color: var(--menu-bg);
   color: var(--menu-text);
+}
+
+/* Hidden-by-default Party Mode [ SYNC ] popover */
+#party-sync-panel {
+  position: fixed;
+  top: calc(var(--edge-gap) + 44px);
+  right: var(--edge-gap);
+  z-index: 48;
+  width: min(350px, calc(100vw - 32px));
+  background: rgba(0, 0, 0, 0.95);
+  border: 1px solid var(--theme-color);
+  color: var(--theme-color);
+  display: flex;
+  flex-direction: column;
+}
+
+.party-sync-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--theme-color);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.party-sync-val {
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+  padding-right: 6px;
+}
+
+.party-sync-body {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.party-sync-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+}
+
+#party-calib-slider {
+  width: 100%;
+  border: none;
+  accent-color: var(--theme-color);
+  cursor: pointer;
+}
+
+.party-sync-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  justify-content: space-between;
+}
+
+.party-sync-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.16);
+}
+
+.party-sync-btn {
+  padding: 4px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.party-sync-btn:hover,
+.party-sync-btn.beep-active {
+  background-color: var(--theme-color);
+  color: #000000;
+}
+
+.party-beep-dot {
+  width: 7px;
+  height: 7px;
+  background-color: currentColor;
+  opacity: 0.35;
+  transition: transform 0.08s ease, opacity 0.08s ease;
+}
+
+.party-beep-dot.pulse {
+  opacity: 1;
+  transform: scale(1.45);
+}
+
+.party-sync-note {
+  margin: 0;
+  font-size: 10px;
+  opacity: 0.62;
+  line-height: 1.35;
+}
+
+/* Sleep timer subtle badge above listeners widget */
+.sleep-timer-badge {
+  align-self: flex-start;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  background: var(--panel-bg-strong);
+  color: var(--theme-color);
+  border: 1px solid var(--theme-color);
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.sleep-timer-badge:hover {
+  background-color: var(--theme-color);
+  color: #000000;
 }
 
 /* Bottom-left listeners status widget */
@@ -323,17 +457,20 @@ body.viz-mode-hybrid .top-action-btn.party-busy {
   );
 }
 
+.cover-placeholder-logo {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  opacity: 0.85;
+  display: block;
+}
+
 #cover-placeholder-slug {
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-}
-
-.cover-placeholder-sub {
-  font-size: 10px;
-  opacity: 0.55;
-  letter-spacing: 0.08em;
+  opacity: 0.85;
 }
 
 /* Footer trackbar (always visible even over #about-page) */

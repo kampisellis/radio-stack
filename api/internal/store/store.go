@@ -30,18 +30,37 @@ var (
 
 // Track represents a scanned, stable audio file in SQLite.
 type Track struct {
-	ID          int64   `json:"id"`
-	StationSlug string  `json:"station_slug"`
-	RelPath     string  `json:"rel_path"`
-	AbsPath     string  `json:"abs_path"`
-	FileSize    int64   `json:"file_size"`
-	ModTime     int64   `json:"mod_time"`
-	Artist      string  `json:"artist"`
-	Title       string  `json:"title"`
-	Album       string  `json:"album"`
-	DurationSec float64  `json:"duration_sec"`
-	CoverHash   string   `json:"cover_hash"`
-	TrackGainDB *float64 `json:"track_gain_db,omitempty"`
+	ID           int64    `json:"id"`
+	StationSlug  string   `json:"station_slug"`
+	RelPath      string   `json:"rel_path"`
+	AbsPath      string   `json:"abs_path"`
+	FileSize     int64    `json:"file_size"`
+	ModTime      int64    `json:"mod_time"`
+	Artist       string   `json:"artist"`
+	Title        string   `json:"title"`
+	Album        string   `json:"album"`
+	DurationSec  float64  `json:"duration_sec"`
+	CoverHash    string   `json:"cover_hash"`
+	TrackGainDB  *float64 `json:"track_gain_db,omitempty"`
+	CueInSec     *float64 `json:"cue_in_sec,omitempty"`
+	CueOutSec    *float64 `json:"cue_out_sec,omitempty"`
+	IntroSec     *float64 `json:"intro_sec,omitempty"`
+	OutroSec     *float64 `json:"outro_sec,omitempty"`
+	Energy       *float64 `json:"energy,omitempty"`
+	BPM          *float64 `json:"bpm,omitempty"`
+	CamelotKey   string   `json:"camelot_key,omitempty"`
+	LastPlayedAt int64    `json:"last_played_at,omitempty"`
+}
+
+// TrackAnalysis carries single-pass Smart Auto-DJ acoustic metrics persisted on a track.
+type TrackAnalysis struct {
+	CueInSec   *float64
+	CueOutSec  *float64
+	IntroSec   *float64
+	OutroSec   *float64
+	Energy     *float64
+	BPM        *float64
+	CamelotKey string
 }
 
 // NowPlaying represents the active track on a station.
@@ -116,9 +135,10 @@ type SyncResult struct {
 
 // Store wraps Pure-Go SQLite persistence for radio-api.
 type Store struct {
-	db  *sql.DB
-	mu  sync.Mutex
-	rng *mrand.Rand
+	db    *sql.DB
+	mu    sync.Mutex
+	rng   *mrand.Rand
+	nowFn func() time.Time
 }
 
 // Open initializes the SQLite database at dbPath with WAL mode and strict single-writer config.
@@ -155,9 +175,28 @@ func Open(dbPath string) (*Store, error) {
 	}
 
 	return &Store{
-		db:  db,
-		rng: newCryptoSeededRand(),
+		db:    db,
+		rng:   newCryptoSeededRand(),
+		nowFn: time.Now,
 	}, nil
+}
+
+// SetNowFunc overrides the wall clock used for 24-hour no-repeat calculations (for unit tests).
+func (s *Store) SetNowFunc(fn func() time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if fn == nil {
+		s.nowFn = time.Now
+		return
+	}
+	s.nowFn = fn
+}
+
+func (s *Store) nowUTC() time.Time {
+	if s.nowFn != nil {
+		return s.nowFn().UTC()
+	}
+	return time.Now().UTC()
 }
 
 // SetRandSource overrides the PRNG (for deterministic unit tests).
@@ -200,6 +239,14 @@ CREATE TABLE IF NOT EXISTS tracks (
 	duration_sec REAL NOT NULL DEFAULT 0,
 	cover_hash TEXT NOT NULL DEFAULT '',
 	track_gain_db REAL,
+	cue_in_sec REAL,
+	cue_out_sec REAL,
+	intro_sec REAL,
+	outro_sec REAL,
+	energy REAL,
+	bpm REAL,
+	camelot_key TEXT NOT NULL DEFAULT '',
+	last_played_at INTEGER NOT NULL DEFAULT 0,
 	updated_at INTEGER NOT NULL,
 	UNIQUE(station_slug, rel_path)
 );
@@ -269,8 +316,8 @@ CREATE TABLE IF NOT EXISTS banned_ips (
 	if err != nil {
 		return err
 	}
-	// Backfill column on pre-existing databases safely.
-	var hasTrackGain bool
+	// Backfill columns on pre-existing databases safely.
+	existingCols := make(map[string]bool)
 	rows, err := db.Query(`PRAGMA table_info(tracks);`)
 	if err != nil {
 		return err
@@ -281,40 +328,82 @@ CREATE TABLE IF NOT EXISTS banned_ips (
 		var notnull int
 		var dflt sql.NullString
 		var pk int
-		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err == nil && name == "track_gain_db" {
-			hasTrackGain = true
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err == nil {
+			existingCols[name] = true
 		}
 	}
 	rows.Close()
-	if !hasTrackGain {
-		if _, err := db.Exec(`ALTER TABLE tracks ADD COLUMN track_gain_db REAL;`); err != nil {
-			return err
+
+	backfillCols := []struct {
+		name string
+		ddl  string
+	}{
+		{"track_gain_db", `ALTER TABLE tracks ADD COLUMN track_gain_db REAL;`},
+		{"cue_in_sec", `ALTER TABLE tracks ADD COLUMN cue_in_sec REAL;`},
+		{"cue_out_sec", `ALTER TABLE tracks ADD COLUMN cue_out_sec REAL;`},
+		{"intro_sec", `ALTER TABLE tracks ADD COLUMN intro_sec REAL;`},
+		{"outro_sec", `ALTER TABLE tracks ADD COLUMN outro_sec REAL;`},
+		{"energy", `ALTER TABLE tracks ADD COLUMN energy REAL;`},
+		{"bpm", `ALTER TABLE tracks ADD COLUMN bpm REAL;`},
+		{"camelot_key", `ALTER TABLE tracks ADD COLUMN camelot_key TEXT NOT NULL DEFAULT '';`},
+		{"last_played_at", `ALTER TABLE tracks ADD COLUMN last_played_at INTEGER NOT NULL DEFAULT 0;`},
+	}
+	for _, col := range backfillCols {
+		if !existingCols[col.name] {
+			if _, err := db.Exec(col.ddl); err != nil {
+				return err
+			}
 		}
+	}
+	if _, err := db.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_tracks_station_last_played ON tracks(station_slug, last_played_at);
+		CREATE INDEX IF NOT EXISTS idx_hearts_station ON hearts(station_slug);
+	`); err != nil {
+		return err
 	}
 	return nil
 }
 
+const trackSelectCols = `id, station_slug, rel_path, abs_path, file_size, mod_time,
+	artist, title, album, duration_sec, cover_hash, track_gain_db,
+	cue_in_sec, cue_out_sec, intro_sec, outro_sec, energy, bpm, camelot_key, last_played_at`
+
+const trackSelectColsPrefixed = `t.id, t.station_slug, t.rel_path, t.abs_path, t.file_size, t.mod_time,
+	t.artist, t.title, t.album, t.duration_sec, t.cover_hash, t.track_gain_db,
+	t.cue_in_sec, t.cue_out_sec, t.intro_sec, t.outro_sec, t.energy, t.bpm, t.camelot_key, t.last_played_at`
+
+func nullFloatPtr(n sql.NullFloat64) *float64 {
+	if !n.Valid {
+		return nil
+	}
+	v := n.Float64
+	return &v
+}
+
 func scanTrack(scanner interface{ Scan(dest ...any) error }) (Track, error) {
 	var t Track
-	var gain sql.NullFloat64
-	err := scanner.Scan(&t.ID, &t.StationSlug, &t.RelPath, &t.AbsPath, &t.FileSize, &t.ModTime,
-		&t.Artist, &t.Title, &t.Album, &t.DurationSec, &t.CoverHash, &gain)
+	var gain, cueIn, cueOut, intro, outro, energy, bpm sql.NullFloat64
+	err := scanner.Scan(
+		&t.ID, &t.StationSlug, &t.RelPath, &t.AbsPath, &t.FileSize, &t.ModTime,
+		&t.Artist, &t.Title, &t.Album, &t.DurationSec, &t.CoverHash, &gain,
+		&cueIn, &cueOut, &intro, &outro, &energy, &bpm, &t.CamelotKey, &t.LastPlayedAt,
+	)
 	if err != nil {
 		return Track{}, err
 	}
-	if gain.Valid {
-		v := gain.Float64
-		t.TrackGainDB = &v
-	}
+	t.TrackGainDB = nullFloatPtr(gain)
+	t.CueInSec = nullFloatPtr(cueIn)
+	t.CueOutSec = nullFloatPtr(cueOut)
+	t.IntroSec = nullFloatPtr(intro)
+	t.OutroSec = nullFloatPtr(outro)
+	t.Energy = nullFloatPtr(energy)
+	t.BPM = nullFloatPtr(bpm)
 	return t, nil
 }
 
 // GetTrackByID returns a single track by ID.
 func (s *Store) GetTrackByID(ctx context.Context, id int64) (*Track, error) {
-	row := s.db.QueryRowContext(ctx, `
-		SELECT id, station_slug, rel_path, abs_path, file_size, mod_time,
-		       artist, title, album, duration_sec, cover_hash, track_gain_db
-		FROM tracks WHERE id = ?`, id)
+	row := s.db.QueryRowContext(ctx, `SELECT `+trackSelectCols+` FROM tracks WHERE id = ?`, id)
 	t, err := scanTrack(row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -336,19 +425,13 @@ func (s *Store) DeleteTrack(ctx context.Context, id int64) error {
 // GetTrackByPath finds a track by station + rel_path or abs_path.
 func (s *Store) GetTrackByPath(ctx context.Context, stationSlug, absPath, relPath string) (*Track, error) {
 	if absPath != "" {
-		row := s.db.QueryRowContext(ctx, `
-			SELECT id, station_slug, rel_path, abs_path, file_size, mod_time,
-			       artist, title, album, duration_sec, cover_hash, track_gain_db
-			FROM tracks WHERE station_slug = ? AND abs_path = ? LIMIT 1`, stationSlug, absPath)
+		row := s.db.QueryRowContext(ctx, `SELECT `+trackSelectCols+` FROM tracks WHERE station_slug = ? AND abs_path = ? LIMIT 1`, stationSlug, absPath)
 		if t, err := scanTrack(row); err == nil {
 			return &t, nil
 		}
 	}
 	if relPath != "" {
-		row := s.db.QueryRowContext(ctx, `
-			SELECT id, station_slug, rel_path, abs_path, file_size, mod_time,
-			       artist, title, album, duration_sec, cover_hash, track_gain_db
-			FROM tracks WHERE station_slug = ? AND rel_path = ? LIMIT 1`, stationSlug, relPath)
+		row := s.db.QueryRowContext(ctx, `SELECT `+trackSelectCols+` FROM tracks WHERE station_slug = ? AND rel_path = ? LIMIT 1`, stationSlug, relPath)
 		if t, err := scanTrack(row); err == nil {
 			return &t, nil
 		}
@@ -359,6 +442,12 @@ func (s *Store) GetTrackByPath(ctx context.Context, stationSlug, absPath, relPat
 // UpdateTrackEnrichment updates probed duration, cover hash, R128 track gain, and optionally tags on a track.
 // If the track is currently playing in station_state, it also refreshes cover/duration there.
 func (s *Store) UpdateTrackEnrichment(ctx context.Context, trackID int64, artist, title, album string, durationSec float64, coverHash string, trackGainDB *float64) error {
+	return s.UpdateTrackEnrichmentWithAnalysis(ctx, trackID, artist, title, album, durationSec, coverHash, trackGainDB, nil)
+}
+
+// UpdateTrackEnrichmentWithAnalysis updates probed metadata, loudness gain, cover hash,
+// and optional Smart Auto-DJ acoustic analysis metrics on a track.
+func (s *Store) UpdateTrackEnrichmentWithAnalysis(ctx context.Context, trackID int64, artist, title, album string, durationSec float64, coverHash string, trackGainDB *float64, analysis *TrackAnalysis) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -368,13 +457,17 @@ func (s *Store) UpdateTrackEnrichment(ctx context.Context, trackID int64, artist
 	}
 	defer tx.Rollback()
 
-	var curArtist, curTitle, curAlbum, curCover string
+	var curArtist, curTitle, curAlbum, curCover, curCamelot string
 	var curDur float64
-	var curGain sql.NullFloat64
+	var curGain, curCueIn, curCueOut, curIntro, curOutro, curEnergy, curBPM sql.NullFloat64
 	var stationSlug string
 	err = tx.QueryRowContext(ctx, `
-		SELECT station_slug, artist, title, album, duration_sec, cover_hash, track_gain_db
-		FROM tracks WHERE id = ?`, trackID).Scan(&stationSlug, &curArtist, &curTitle, &curAlbum, &curDur, &curCover, &curGain)
+		SELECT station_slug, artist, title, album, duration_sec, cover_hash, track_gain_db,
+		       cue_in_sec, cue_out_sec, intro_sec, outro_sec, energy, bpm, camelot_key
+		FROM tracks WHERE id = ?`, trackID).Scan(
+		&stationSlug, &curArtist, &curTitle, &curAlbum, &curDur, &curCover, &curGain,
+		&curCueIn, &curCueOut, &curIntro, &curOutro, &curEnergy, &curBPM, &curCamelot,
+	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -400,12 +493,39 @@ func (s *Store) UpdateTrackEnrichment(ctx context.Context, trackID int64, artist
 	if trackGainDB != nil {
 		curGain = sql.NullFloat64{Float64: *trackGainDB, Valid: true}
 	}
+	if analysis != nil {
+		if analysis.CueInSec != nil {
+			curCueIn = sql.NullFloat64{Float64: *analysis.CueInSec, Valid: true}
+		}
+		if analysis.CueOutSec != nil {
+			curCueOut = sql.NullFloat64{Float64: *analysis.CueOutSec, Valid: true}
+		}
+		if analysis.IntroSec != nil {
+			curIntro = sql.NullFloat64{Float64: *analysis.IntroSec, Valid: true}
+		}
+		if analysis.OutroSec != nil {
+			curOutro = sql.NullFloat64{Float64: *analysis.OutroSec, Valid: true}
+		}
+		if analysis.Energy != nil {
+			curEnergy = sql.NullFloat64{Float64: *analysis.Energy, Valid: true}
+		}
+		if analysis.BPM != nil && *analysis.BPM > 0 {
+			curBPM = sql.NullFloat64{Float64: *analysis.BPM, Valid: true}
+		}
+		if strings.TrimSpace(analysis.CamelotKey) != "" {
+			curCamelot = strings.TrimSpace(analysis.CamelotKey)
+		}
+	}
 
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE tracks
-		SET artist = ?, title = ?, album = ?, duration_sec = ?, cover_hash = ?, track_gain_db = ?, updated_at = ?
+		SET artist = ?, title = ?, album = ?, duration_sec = ?, cover_hash = ?, track_gain_db = ?,
+		    cue_in_sec = ?, cue_out_sec = ?, intro_sec = ?, outro_sec = ?, energy = ?, bpm = ?, camelot_key = ?,
+		    updated_at = ?
 		WHERE id = ?`,
-		curArtist, curTitle, curAlbum, curDur, curCover, curGain, time.Now().Unix(), trackID); err != nil {
+		curArtist, curTitle, curAlbum, curDur, curCover, curGain,
+		curCueIn, curCueOut, curIntro, curOutro, curEnergy, curBPM, curCamelot,
+		s.nowUTC().Unix(), trackID); err != nil {
 		return err
 	}
 
@@ -426,11 +546,38 @@ func (s *Store) UpdateTrackEnrichment(ctx context.Context, trackID int64, artist
 	return tx.Commit()
 }
 
+// ListUnanalyzedTracks returns up to limit tracks for a station that still need
+// acoustic analysis (cue_in_sec / track_gain_db / duration_sec) for safe background backfill.
+func (s *Store) ListUnanalyzedTracks(ctx context.Context, stationSlug string, limit int) ([]Track, error) {
+	if limit <= 0 {
+		limit = 32
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+trackSelectCols+`
+		FROM tracks
+		WHERE station_slug = ? AND (cue_in_sec IS NULL OR track_gain_db IS NULL OR duration_sec <= 0)
+		ORDER BY id ASC
+		LIMIT ?`, stationSlug, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Track
+	for rows.Next() {
+		t, err := scanTrack(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
 // ListStationTracks returns all tracks for a station ordered by ID.
 func (s *Store) ListStationTracks(ctx context.Context, stationSlug string) ([]Track, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, station_slug, rel_path, abs_path, file_size, mod_time,
-		       artist, title, album, duration_sec, cover_hash, track_gain_db
+		SELECT `+trackSelectCols+`
 		FROM tracks WHERE station_slug = ? ORDER BY id ASC`, stationSlug)
 	if err != nil {
 		return nil, err
@@ -453,7 +600,7 @@ func (s *Store) SetNowPlaying(ctx context.Context, np NowPlaying, recordHistory 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := time.Now().UTC()
+	now := s.nowUTC()
 	if np.StartedAtMs <= 0 {
 		np.StartedAtMs = now.UnixMilli()
 	}
@@ -480,6 +627,20 @@ func (s *Store) SetNowPlaying(ctx context.Context, np NowPlaying, recordHistory 
 			started_at_ms = excluded.started_at_ms`,
 		np.StationSlug, np.TrackID, np.Artist, np.Title, np.Album, np.Cover, np.Duration, np.StartedAtMs); err != nil {
 		return nil, nil, err
+	}
+
+	// Persist durable last_played_at on the track row (independent of play_history 100-row pruning).
+	if np.TrackID > 0 {
+		playedUnix := np.StartedAtMs / 1000
+		if playedUnix <= 0 {
+			playedUnix = now.Unix()
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE tracks
+			SET last_played_at = CASE WHEN ? > last_played_at THEN ? ELSE last_played_at END
+			WHERE id = ?`, playedUnix, playedUnix, np.TrackID); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	var hist *HistoryItem

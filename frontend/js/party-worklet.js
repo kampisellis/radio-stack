@@ -21,6 +21,13 @@ const FADE_EDGE_SEC = 0.010; // 10 ms fade-in / fade-out on start / underrun
 const STARTUP_MIN_HEADROOM_MS = 120.0; // Minimum headroom for fast-lock initial placement (0 startup underruns)
 const UNDERRUN_RECOVER_MS = 150.0; // Minimum headroom before resuming after underrun
 const HALF_PI = Math.PI * 0.5;
+const TWO_PI = Math.PI * 2.0;
+
+// Local synchronized calibration [ BEEP ] constants (0 network traffic)
+const BEEP_PERIOD_MS = 1000.0; // 1 Hz exact shared server timeline click
+const BEEP_DURATION_SEC = 0.018; // Crisp 18 ms percussive click
+const BEEP_DUCK_GAIN = 0.22; // Auto-duck music to -13 dB while [ BEEP ] is ON
+const BEEP_AMP = 0.58;
 
 function hermite4(y0, y1, y2, y3, t) {
   const c0 = y1;
@@ -37,6 +44,17 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
     const procOpts = (options && options.processorOptions) || {};
     this.gen = Number(procOpts.gen) || 0;
     this.targetDelayMs = Number(procOpts.targetDelayMs) > 0 ? Number(procOpts.targetDelayMs) : 2500;
+    this.userCalibMs = Number.isFinite(Number(procOpts.userCalibMs))
+      ? Math.max(-500, Math.min(500, Number(procOpts.userCalibMs)))
+      : 0;
+    this.beepEnabled = Boolean(procOpts.beepEnabled);
+    this.duckGain = this.beepEnabled ? BEEP_DUCK_GAIN : 1.0;
+    this.duckSmoothAlpha = 1 - Math.exp(-1 / Math.max(1, sampleRate * 0.035));
+    this.beepTotalSamples = Math.max(32, Math.round(BEEP_DURATION_SEC * sampleRate));
+    this.beepAttackSamples = Math.max(4, Math.round(0.0015 * sampleRate));
+    this.beepDecayTau = Math.max(8, sampleRate * 0.0045);
+    this.beepSamplePos = -1;
+    this.lastBeepSlot = -1;
 
     // Pre-allocated stereo ring buffer (~8s @ 48 kHz = 384,000 samples/ch, 0 GC in process())
     this.ringL = new Float32Array(RING_SAMPLES);
@@ -156,6 +174,25 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
       if (typeof msg.targetDelayMs === 'number' && msg.targetDelayMs > 0) {
         this.targetDelayMs = msg.targetDelayMs;
       }
+      if (typeof msg.userCalibMs === 'number' && Number.isFinite(msg.userCalibMs)) {
+        this.userCalibMs = Math.max(-500, Math.min(500, msg.userCalibMs));
+      }
+      return;
+    }
+
+    if (msg.type === 'set-calib') {
+      if (typeof msg.userCalibMs === 'number' && Number.isFinite(msg.userCalibMs)) {
+        this.userCalibMs = Math.max(-500, Math.min(500, msg.userCalibMs));
+      }
+      return;
+    }
+
+    if (msg.type === 'set-beep') {
+      this.beepEnabled = Boolean(msg.enabled);
+      if (!this.beepEnabled) {
+        this.beepSamplePos = -1;
+        this.lastBeepSlot = -1;
+      }
       return;
     }
 
@@ -163,6 +200,10 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
       this.resetBufferState(Number(msg.gen));
       if (typeof msg.targetDelayMs === 'number' && msg.targetDelayMs > 0) {
         this.targetDelayMs = msg.targetDelayMs;
+      }
+      // Always preserve userCalibMs across station switches & reconnects!
+      if (typeof msg.userCalibMs === 'number' && Number.isFinite(msg.userCalibMs)) {
+        this.userCalibMs = Math.max(-500, Math.min(500, msg.userCalibMs));
       }
       if (msg.resetClock) {
         this.hasClockAnchor = false;
@@ -387,7 +428,7 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
       return true;
     }
 
-    const speakerServerMonoMs = currentTime * 1000 + this.anchorOffsetMs;
+    const speakerServerMonoMs = currentTime * 1000 + this.anchorOffsetMs + this.userCalibMs;
     const desiredCaptureMs = speakerServerMonoMs - this.targetDelayMs;
 
     // Initial fast-lock placement or underrun recovery: place read head directly at exact fractional target sample
@@ -508,6 +549,7 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
     }
 
     // Render 128 output frames using 4-point Catmull-Rom / Hermite interpolation
+    // + smooth auto-ducking & local shared-timeline [ BEEP ] synthesis (0 allocations)
     let pos = this.readPos;
     let oldPos = this.xfadeOldPos;
     let xRem = this.xfadeRemaining;
@@ -516,6 +558,18 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
     const fiTotal = this.edgeRampTotal;
     const oldMin = this.validStartPos + 1;
     const oldMax = this.writePos - 3;
+
+    const msPerSample = 1000.0 / sampleRate;
+    const targetDuck = this.beepEnabled ? BEEP_DUCK_GAIN : 1.0;
+    const duckAlpha = this.duckSmoothAlpha;
+    let duck = this.duckGain;
+    const beepOn = this.beepEnabled;
+    let beepPos = this.beepSamplePos;
+    let lastSlot = this.lastBeepSlot;
+    const beepTotal = this.beepTotalSamples;
+    const beepAtk = this.beepAttackSamples;
+    const beepTau = this.beepDecayTau;
+    let triggeredPulse = false;
 
     for (let i = 0; i < n; i++) {
       let sL = this.sampleHermiteL(pos);
@@ -545,6 +599,33 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
         fiRem -= 1;
       }
 
+      // Smoothly duck music when local sync [ BEEP ] is active
+      duck += (targetDuck - duck) * duckAlpha;
+      sL *= duck;
+      sR *= duck;
+
+      if (beepOn) {
+        const sampleTimelineMs = speakerServerMonoMs + i * msPerSample;
+        const slot = Math.floor(sampleTimelineMs / BEEP_PERIOD_MS);
+        if (lastSlot >= 0 && slot > lastSlot) {
+          beepPos = 0;
+          triggeredPulse = true;
+        }
+        lastSlot = slot;
+        if (beepPos >= 0 && beepPos < beepTotal) {
+          const attack = beepPos < beepAtk ? (beepPos + 1) / beepAtk : 1.0;
+          const env = attack * Math.exp(-beepPos / beepTau);
+          const tSec = beepPos / sampleRate;
+          const click = BEEP_AMP * env * (0.72 * Math.sin(TWO_PI * 1400 * tSec) + 0.28 * Math.sin(TWO_PI * 2800 * tSec));
+          sL += click;
+          sR += click;
+          beepPos += 1;
+          if (beepPos >= beepTotal) {
+            beepPos = -1;
+          }
+        }
+      }
+
       outL[i] = sL;
       if (outR) outR[i] = sR;
       pos += ratio;
@@ -554,6 +635,12 @@ class PartyPlayoutProcessor extends AudioWorkletProcessor {
     this.xfadeOldPos = oldPos;
     this.xfadeRemaining = xRem;
     this.fadeInRemaining = fiRem;
+    this.duckGain = duck;
+    this.beepSamplePos = beepPos;
+    this.lastBeepSlot = lastSlot;
+    if (triggeredPulse) {
+      this.port.postMessage({ type: 'beep-pulse', gen: this.gen });
+    }
     this.lastOutL = outL[n - 1];
     this.lastOutR = outR ? outR[n - 1] : this.lastOutL;
     this.lastHeadroomMs = Math.max(0, (this.writePos - this.readPos) / SAMPLES_PER_MS);

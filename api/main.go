@@ -74,7 +74,7 @@ func run(logger *slog.Logger) error {
 	flag.StringVar(&adminTokenFile, "admin-token-file", os.Getenv("ADMIN_TOKEN_FILE"), "Path to file containing ADMIN_TOKEN (overrides $CREDENTIALS_DIRECTORY/admin-token)")
 	flag.DurationVar(&scanInterval, "scan-interval", 2*time.Minute, "Recursive radio directory scan interval")
 	flag.DurationVar(&stabilityAge, "stability-age", 10*time.Second, "Minimum file modification age before scanner admits a file")
-	flag.DurationVar(&icecastPollInterval, "icecast-poll-interval", 5*time.Second, "Icecast status-json.xsl polling interval")
+	flag.DurationVar(&icecastPollInterval, "icecast-poll-interval", 2*time.Second, "Icecast status-json.xsl polling interval")
 	flag.IntVar(&partyMaxPerIP, "party-max-per-ip", party.DefaultMaxPerIP, "Maximum concurrent Party Mode sessions per IP (IPv4 or IPv6 /64)")
 	flag.IntVar(&partyMaxGlobal, "party-max-global", party.DefaultMaxGlobal, "Maximum concurrent Party Mode sessions globally")
 	flag.BoolVar(&mockMode, "mock-mode", envBool("MOCK_MODE"), "Enable MOCK_MODE (local synthetic state + localhost/127.0.0.1 Origin/Host allowlist)")

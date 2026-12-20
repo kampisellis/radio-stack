@@ -6,13 +6,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>radio muega</title>
   <meta name="description" content="Self-hosted multi-station live web radio — 6 thematic stations, live chat, zero tracking." />
-  <meta name="theme-color" content="#000000" />
+  <meta name="theme-color" content="#000a06" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black" />
   <meta name="apple-mobile-web-app-title" content="radio muega" />
 
-  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <!-- OpenGraph / Social Preview -->
+  <meta property="og:title" content="radio muega" />
+  <meta property="og:description" content="Self-hosted multi-station live web radio — 6 thematic stations, live chat, zero tracking." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://muega.cc/" />
+  <meta property="og:image" content="https://muega.cc/icons/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="radio muega" />
+  <meta name="twitter:description" content="Self-hosted multi-station live web radio — 6 thematic stations, live chat, zero tracking." />
+  <meta name="twitter:image" content="https://muega.cc/icons/og-image.png" />
+
+  <link rel="icon" href="favicon.ico" sizes="48x48" />
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16x16.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
   <link rel="manifest" href="manifest.json" />
 
   <!-- Synchronous anti-FOUC palette + mobile viewport boot (strict CSP: external script only) -->
@@ -43,6 +59,7 @@
 
   <div id="audio-slot" hidden>
     <audio id="radio" crossorigin="anonymous" playsinline preload="none"></audio>
+    <audio id="party-keepalive" loop playsinline preload="none"></audio>
   </div>
 
   <noscript>
@@ -64,13 +81,45 @@
     <div id="channel-dropdown" class="notranslate" translate="no" role="listbox" aria-label="Stations"></div>
   </nav>
 
-  <!-- Top-right: modal shortcuts -->
+  <!-- Top-right: modal shortcuts & Party sync -->
   <header id="top-actions">
     <button type="button" id="party-toggle" class="top-action-btn" aria-pressed="false" aria-busy="false">[ PARTY ]</button>
+    <button type="button" id="party-sync-toggle" class="top-action-btn" aria-expanded="false" aria-controls="party-sync-panel" hidden>[ SYNC ]</button>
     <button type="button" id="stations-toggle" class="top-action-btn">[ STATIONS ]</button>
     <button type="button" id="settings-toggle" class="top-action-btn">[ SETTINGS ]</button>
     <button type="button" id="about-toggle" class="top-action-btn">[ ABOUT ]</button>
   </header>
+
+  <!-- Hidden-by-default Party Mode [ SYNC ] calibration & local [ BEEP ] panel -->
+  <aside id="party-sync-panel" role="dialog" aria-label="Party sync calibration" hidden>
+    <div class="party-sync-head">
+      <span class="party-sync-title">PARTY_SYNC</span>
+      <span id="party-calib-readout" class="party-sync-val">0 ms</span>
+      <button type="button" id="party-sync-hide" class="party-sync-btn">[ HIDE ]</button>
+    </div>
+    <div class="party-sync-body">
+      <label class="party-sync-slider-row" for="party-calib-slider">
+        <span>offset (-500..+500ms)</span>
+        <input type="range" id="party-calib-slider" min="-500" max="500" step="5" value="0" aria-label="Speaker calibration offset in milliseconds" />
+      </label>
+      <div class="party-sync-btn-row">
+        <button type="button" class="party-sync-btn" data-calib-nudge="-10">-10</button>
+        <button type="button" class="party-sync-btn" data-calib-nudge="-1">-1</button>
+        <button type="button" class="party-sync-btn" data-calib-preset="0">[ 0ms ]</button>
+        <button type="button" class="party-sync-btn" data-calib-preset="180">[ BT +180ms ]</button>
+        <button type="button" class="party-sync-btn" data-calib-nudge="1">+1</button>
+        <button type="button" class="party-sync-btn" data-calib-nudge="10">+10</button>
+      </div>
+      <div class="party-sync-actions">
+        <button type="button" id="party-beep-toggle" class="party-sync-btn" aria-pressed="false">
+          <span id="party-beep-dot" class="party-beep-dot" aria-hidden="true"></span>
+          <span id="party-beep-label">[ BEEP ]</span>
+        </button>
+        <button type="button" id="party-copy-link" class="party-sync-btn">[ COPY PARTY LINK ]</button>
+      </div>
+      <p class="party-sync-note">Saved per device across station switches &amp; reloads.</p>
+    </div>
+  </aside>
 
   <!-- Floating collapsible corner panels (clean center) -->
   <main id="panels-wrapper">
@@ -95,6 +144,7 @@
           <h3>
             <button type="button" class="expand-btn" data-action="expand" title="Expand / shrink panel">[&larr;&rarr;]</button>
             <span class="panel-title">CHAT</span>
+            <span id="chat-unread-badge" class="chat-unread-badge" title="Unread chat messages" hidden>(*)</span>
           </h3>
           <button type="button" class="collapse-btn" data-action="collapse" title="Collapse / open panel" aria-expanded="true">-</button>
         </div>
@@ -128,8 +178,9 @@
     </aside>
   </main>
 
-  <!-- Bottom-left: live listeners & stream state -->
+  <!-- Bottom-left: live listeners, stream state & sleep timer -->
   <div id="bottom-status-bar">
+    <button type="button" id="sleep-timer-badge" class="sleep-timer-badge" title="Sleep timer active — click to open settings" hidden>ZZZ 00:00</button>
     <div id="listeners-container">
       <span class="pulse-dot" id="live-dot" aria-hidden="true"></span>
       <div class="listeners-text">
@@ -148,8 +199,8 @@
   <div id="cover-container" role="button" tabindex="0" aria-label="Expand album cover" title="Click to zoom album cover">
     <img id="cover-art" src="" alt="Album cover" hidden />
     <div id="cover-placeholder" aria-hidden="true">
+      <img class="cover-placeholder-logo" src="icons/splash-logo.png" alt="" width="44" height="44" decoding="async" />
       <span id="cover-placeholder-slug">---</span>
-      <span class="cover-placeholder-sub">NO COVER</span>
     </div>
   </div>
 
@@ -168,21 +219,9 @@
   <!-- Splash screen (1 click/tap unlocks audio playback) -->
   <div id="splash-screen" role="dialog" aria-modal="true" aria-labelledby="splash-title" tabindex="0">
     <div class="splash-inner">
+      <img id="splash-logo" src="icons/splash-logo.png" alt="radio muega logo" width="210" height="210" decoding="async" />
       <h1 id="splash-title" class="notranslate" translate="no">radio muega</h1>
-      <pre id="splash-ascii" aria-hidden="true">
-            . - ~ ~ ~ - .
-         , '   . - ~ - .   ' ,
-       ,     , '   |   ' ,     ,
-      |     |    -(*)-    |     |
-       '     '   / | \   '     '
-         ' .    /--+--\    . '
-               /   |   \
-              /----+----\
-             /     |     \
-      ~~~~~~/______|______\~~~~~~
-        ~   ~   ~  ~  ~   ~   ~</pre>
       <div id="splash-text">tuning signal ...</div>
-      <p id="splash-tagline">take a look at what the internet was made for</p>
     </div>
   </div>
 
@@ -227,7 +266,10 @@
   <!-- Fullscreen System Information Modal -->
   <div id="about-page" role="dialog" aria-modal="true" aria-labelledby="about-site-title" hidden>
     <div class="about-header">
-      <h2 id="about-site-title" class="notranslate" translate="no">radio muega</h2>
+      <div class="about-brand">
+        <img class="about-brand-logo" src="icons/splash-logo.png" alt="" aria-hidden="true" width="24" height="24" decoding="async" />
+        <h2 id="about-site-title" class="notranslate" translate="no">radio muega</h2>
+      </div>
       <button type="button" id="about-close">[ CLOSE ]</button>
     </div>
 
@@ -435,6 +477,22 @@
             </div>
 
             <div class="settings-group">
+              <h4>[ SLEEP TIMER ]</h4>
+              <label class="setting-row">
+                <span class="setting-name">auto-stop playback :</span>
+                <select id="set-sleep-timer" aria-label="Sleep timer duration">
+                  <option value="0">OFF</option>
+                  <option value="15">15m</option>
+                  <option value="30">30m</option>
+                  <option value="60">60m</option>
+                </select>
+              </label>
+              <p id="set-sleep-status" class="setting-note">
+                Smoothly fades out and stops playback (including Party Mode) when the countdown ends.
+              </p>
+            </div>
+
+            <div class="settings-group">
               <h4>[ STREAM SYNC ]</h4>
               <label class="setting-row">
                 <span class="setting-name">metadata delay offset (s) :</span>
@@ -442,6 +500,14 @@
               </label>
               <p class="setting-note">
                 Compensates for audio buffer latency so the progress bar aligns closely with what you hear.
+              </p>
+            </div>
+
+            <div class="settings-group" id="set-install-app-group" hidden>
+              <h4>[ APP ]</h4>
+              <button type="button" id="set-install-app-btn" class="retro-link-btn">[ INSTALL APP ]</button>
+              <p class="setting-note">
+                Install radio muega as a standalone desktop or mobile app.
               </p>
             </div>
 

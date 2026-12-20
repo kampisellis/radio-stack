@@ -2,12 +2,29 @@
  * trimmed-mean AudioContext anchor calibration, automatic network/device/tab re-sync,
  * segment fetch loop (410/401/503 resilience), Wake Lock, Worker <-> Worklet zero-copy pipeline. */
 
-// Silently clear any legacy persisted manual calibration offset on startup
-try {
-  window.localStorage.removeItem('radio_party_calib_v1');
-  window.localStorage.removeItem('radio_party_calib_ms_v1');
-} catch (_) {
-  // Ignore storage privacy errors
+// Persisted per-device speaker/Bluetooth calibration offset (survives station switches, reconnects, Party OFF->ON & reloads)
+const USER_CALIB_STORAGE_KEY = 'radio_party_user_calib_ms_v1';
+const USER_CALIB_MIN_MS = -500;
+const USER_CALIB_MAX_MS = 500;
+
+function loadSavedUserCalibMs() {
+  try {
+    const raw = window.localStorage.getItem(USER_CALIB_STORAGE_KEY);
+    if (raw === null || raw === '') return 0;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return 0;
+    return Math.round(Math.max(USER_CALIB_MIN_MS, Math.min(USER_CALIB_MAX_MS, n)));
+  } catch (_) {
+    return 0;
+  }
+}
+
+function persistUserCalibMs(ms) {
+  try {
+    window.localStorage.setItem(USER_CALIB_STORAGE_KEY, String(ms));
+  } catch (_) {
+    // Ignore storage privacy errors
+  }
 }
 
 const INITIAL_NTP_PROBES = 8; // 1 cold discarded + 7 warm probes (~600 ms total)
@@ -108,11 +125,15 @@ function ensureWorkletModule(audioCtx) {
   return p;
 }
 
-export function createPartyController({ audio, onStateChange, onTelemetry, getNormalAudioOptions }) {
+export function createPartyController({ audio, onStateChange, onTelemetry, onBeepPulse, getNormalAudioOptions }) {
   let active = false;
   let status = 'idle'; // idle | joining | syncing | buffering | playing | reconnecting
   let statusDetail = '';
   let sessionGen = 0;
+
+  // Persistent per-device manual calibration (NEVER cleared on station switch, reconnect, or leave)
+  let userCalibMs = loadSavedUserCalibMs();
+  let beepEnabled = false;
 
   // Session & station state
   let stationSlug = '';
@@ -207,6 +228,8 @@ export function createPartyController({ audio, onStateChange, onTelemetry, getNo
       clockJitterMs,
       hwLatencyMs: activeHwLatencyMs,
       latencySource: activeLatencySource,
+      userCalibMs,
+      beepEnabled,
       wakeLockState,
       audioContextState: getAudioContextState(),
       sampleRate: audioCtx ? audioCtx.sampleRate || 0 : 0,
@@ -839,11 +862,44 @@ export function createPartyController({ audio, onStateChange, onTelemetry, getNo
         contextTime: 0,
         serverMonoMs: activeAnchorPerfMs + serverMonoOffsetMs,
         targetDelayMs,
+        userCalibMs,
         snap: snap || status !== 'playing',
       });
     } catch (_) {
       // Ignore closed port
     }
+  }
+
+  function setUserCalibMs(nextMs) {
+    const clamped = Math.round(clamp(Number(nextMs) || 0, USER_CALIB_MIN_MS, USER_CALIB_MAX_MS));
+    userCalibMs = clamped;
+    persistUserCalibMs(clamped);
+    if (workletNode) {
+      try {
+        workletNode.port.postMessage({ type: 'set-calib', userCalibMs });
+      } catch (_) {
+        // Ignore closed port
+      }
+    }
+    if (onStateChange) {
+      onStateChange(buildStateSnapshot());
+    }
+    return userCalibMs;
+  }
+
+  function setBeepEnabled(enabled) {
+    beepEnabled = Boolean(enabled) && active;
+    if (workletNode) {
+      try {
+        workletNode.port.postMessage({ type: 'set-beep', enabled: beepEnabled });
+      } catch (_) {
+        // Ignore closed port
+      }
+    }
+    if (onStateChange) {
+      onStateChange(buildStateSnapshot());
+    }
+    return beepEnabled;
   }
 
   // --- Party API Helpers ---
@@ -951,6 +1007,7 @@ export function createPartyController({ audio, onStateChange, onTelemetry, getNo
           type: 'reset',
           gen,
           targetDelayMs,
+          userCalibMs,
           resetClock,
         });
       } catch (_) {
@@ -1235,8 +1292,14 @@ export function createPartyController({ audio, onStateChange, onTelemetry, getNo
   function bindWorkletTelemetry(node, gen) {
     node.port.onmessage = (ev) => {
       const m = ev.data;
-      if (!m || typeof m !== 'object' || m.type !== 'telemetry') return;
+      if (!m || typeof m !== 'object') return;
       if ((Number(m.gen) || 0) !== gen || !active) return;
+
+      if (m.type === 'beep-pulse') {
+        if (onBeepPulse) onBeepPulse();
+        return;
+      }
+      if (m.type !== 'telemetry') return;
 
       telemetry.state = m.state;
       telemetry.pllErrMs = m.pllErrMs;
@@ -1416,6 +1479,8 @@ export function createPartyController({ audio, onStateChange, onTelemetry, getNo
           processorOptions: {
             gen,
             targetDelayMs,
+            userCalibMs,
+            beepEnabled,
           },
         });
         workletNode = node;
@@ -1522,6 +1587,7 @@ export function createPartyController({ audio, onStateChange, onTelemetry, getNo
     const leavingSid = sid;
 
     active = false;
+    beepEnabled = false;
     sessionGen += 1;
     sid = '';
     stationSlug = '';
@@ -1642,6 +1708,11 @@ export function createPartyController({ audio, onStateChange, onTelemetry, getNo
     getStation: () => stationSlug,
     getSessionId: () => sid,
     getEpochId: () => epochId,
+    getUserCalibMs: () => userCalibMs,
+    setUserCalibMs,
+    isBeepEnabled: () => beepEnabled,
+    setBeepEnabled,
+    toggleBeep: () => setBeepEnabled(!beepEnabled),
     getServerWallMs,
     getPlayoutWallMs,
     getTelemetry: () => ({ ...telemetry }),

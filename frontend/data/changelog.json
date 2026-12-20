@@ -1,5 +1,17 @@
 [
   {
+    "date": "2026-12-20",
+    "version": "v0.7.0",
+    "title": "Smart Auto-DJ, Cicada Branding, Chrome PWA, Mobile Lock-Screen Audio & Party [SYNC]",
+    "entries": [
+      "Integrated the official radio muega cicada logo across splash screen, favicons, apple-touch-icon, Chrome PWA manifest & maskable icons, MediaSession fallback artwork, and OpenGraph social previews.",
+      "Upgraded audio automation with single-pass acoustic Auto-DJ analysis (cue-in/cue-out silence trimming, intro/outro envelopes, energy, BPM/Camelot flow), equal-power Liquidsoap 2.4.4 transitions, and a persistent 24-hour no-repeat rule with liked-track exemption.",
+      "Fixed mobile lock-screen audio continuity in Normal Mode via non-hijacking captureStream analysis (Android/Desktop) & unbound native iOS <audio>, plus same-origin Party Mode MediaSession keepalive.",
+      "Added hidden-by-default Party Mode [ SYNC ] calibration panel with local auto-ducking [ BEEP ] pulse and per-device offset persistence across station switches, reconnects, and reloads.",
+      "Polished UX: GROOVE default station with zero-FOUC boot, strictly Artist - Title track display, newest-first scrolling in Chat & RECENTLY_PLAYED, desktop ASCII banner corridor clamping, Sleep Timer, Desktop keyboard shortcuts, chat unread indicator, faster dead-listener cleanup, and punchier per-station beat reactivity."
+    ]
+  },
+  {
     "date": "2026-12-15",
     "version": "v0.6.0",
     "title": "Opt-In Party Mode — Synchronized Multi-Device Listening",

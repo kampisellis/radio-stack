@@ -39,10 +39,10 @@ func Seed(ctx context.Context, st *store.Store, poller *icecast.Poller, stations
 		byStation[station.Slug] = listeners
 		total += listeners
 
-		// Seed 3 history entries + active now_playing per station.
-		for j := 0; j < 3; j++ {
+		// Seed 5 history entries + active now_playing per station (chronological so latest is newest).
+		for j := 0; j < 6; j++ {
 			sample := sampleTracks[(i+j)%len(sampleTracks)]
-			started := now.Add(-time.Duration(3-j) * 4 * time.Minute)
+			started := now.Add(-time.Duration(6-j) * 4 * time.Minute)
 			np := store.NowPlaying{
 				StationSlug: station.Slug,
 				Artist:      sample.artist,
@@ -52,7 +52,7 @@ func Seed(ctx context.Context, st *store.Store, poller *icecast.Poller, stations
 				StartedAt:   started.Format(time.RFC3339),
 				StartedAtMs: started.UnixMilli(),
 			}
-			if j == 2 {
+			if j == 5 {
 				// Current track started 45 seconds ago so progress bar moves smoothly.
 				curStart := now.Add(-45 * time.Second)
 				np.StartedAt = curStart.Format(time.RFC3339)
@@ -72,11 +72,18 @@ func Seed(ctx context.Context, st *store.Store, poller *icecast.Poller, stations
 	}
 
 	if len(stations) > 0 {
-		first := stations[0]
-		if _, err := st.AddChatMessage(ctx, "sys", "MOCK_MODE active — local preview stream ready.", first.Slug, "127.0.0.1"); err != nil {
+		// Default initial station preference is groove when present, else stations[0].
+		primary := stations[0]
+		for _, candidate := range stations {
+			if candidate.Slug == "groove" {
+				primary = candidate
+				break
+			}
+		}
+		if _, err := st.AddChatMessage(ctx, "sys", "MOCK_MODE active — local preview stream ready.", primary.Slug, "127.0.0.1"); err != nil {
 			return err
 		}
-		if _, err := st.AddHeart(ctx, first.Slug, "listener", sampleTracks[2].artist, fmt.Sprintf("%s (%s #3)", sampleTracks[2].title, first.Name), "127.0.0.1"); err != nil {
+		if _, err := st.AddHeart(ctx, primary.Slug, "listener", sampleTracks[2].artist, fmt.Sprintf("%s (%s #6)", sampleTracks[2].title, primary.Name), "127.0.0.1"); err != nil {
 			return err
 		}
 	}

@@ -8,7 +8,7 @@
     {
       "slug": "riot",
       "name": "RIOT",
-      "description": "Punk & Hard Rock",
+      "description": "Punk / Rock",
       "mount": "/listen/riot",
       "theme": {
         "accent": "#ff2a2a",
@@ -20,7 +20,7 @@
     {
       "slug": "fuzz",
       "name": "FUZZ",
-      "description": "Garage / Stoner / Psychedelic Rock",
+      "description": "Stoner / Psych / Blues",
       "mount": "/listen/fuzz",
       "theme": {
         "accent": "#ff9e2c",
@@ -32,7 +32,7 @@
     {
       "slug": "pulse",
       "name": "PULSE",
-      "description": "Techno & Psychedelic",
+      "description": "Psytrance / Melodic Techno",
       "mount": "/listen/pulse",
       "theme": {
         "accent": "#8cff00",
@@ -44,7 +44,7 @@
     {
       "slug": "nocturne",
       "name": "NOCTURNE",
-      "description": "Lo-fi - Trip-Hop",
+      "description": "Lo-fi / Chill / Psybient",
       "mount": "/listen/nocturne",
       "theme": {
         "accent": "#ff66b2",
@@ -56,7 +56,7 @@
     {
       "slug": "groove",
       "name": "GROOVE",
-      "description": "Reggae",
+      "description": "Reggae / Dub / Ska",
       "mount": "/listen/groove",
       "theme": {
         "accent": "#f0d000",
@@ -68,7 +68,7 @@
     {
       "slug": "asphalt",
       "name": "ASPHALT",
-      "description": "Hip Hop - Rap",
+      "description": "Hip-Hop / Rap",
       "mount": "/listen/asphalt",
       "theme": {
         "accent": "#c76dff",
