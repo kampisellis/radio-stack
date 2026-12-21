@@ -39,203 +39,186 @@ const BUILTIN_SAMPLERS = new Set([
 ]);
 
 // Station-curated visual & audio-reactivity profiles (32 distinct flash/washout-screened WASM presets per station, 0 overlaps)
+// Default mode is Pure Crisp ASCII on every station (Desktop & Mobile); hybridGlow/zenGlow only apply if user opts into Hybrid mode.
 export const STATION_VISUAL_PROFILES = {
   riot: {
     label: 'RIOT',
     defaultMode: 'ascii',
-    hybridGlow: 0.11,
-    zenGlow: 0.2,
+    hybridGlow: 0.05,
+    zenGlow: 0.09,
     asciiFontSize: 12.5,
-    targetFps: 36,
-    baseFlow: 0.5,
-    cycleMs: 22000,
-    blendSec: 4.0,
+    targetFps: 30,
+    baseFlow: 0.52,
+    cycleMs: 24000,
+    blendSec: 4.2,
     beatSyncWaitQuiet: false,
     charset: ' .,:;-~=+*#%@',
     colorMix: 0.62,
     secondaryRGB: [255, 195, 145],
-    analysisGain: 0.68,
-    analysisEQ: { type: 'highshelf', frequency: 1800, Q: 0.7, gain: -10 },
+    analysisGain: 0.95,
+    analysisEQ: { type: 'highshelf', frequency: 2400, Q: 0.7, gain: -5 },
     bandWeights: { bass: 0.78, mid: 0.18, high: 0.04 },
     kickMix: { sub: 0.92, mid: 0.08 },
-    kickSensitivity: 1.08,
+    kickSensitivity: 1.06,
     beatFloor: 0.036,
-    attack: 0.3,
-    release: 0.095,
-    beatRelease: 0.1,
-    contrast: 1.24,
-    blackFloor: 0.12,
-    gamma: 1.12,
-    highlightKnee: 0.58,
-    react: [0.024, 0.07, 0.0, 0.03],
-    beatBoost: 0.21,
-    bassFlowBoost: 0.14,
-    sparkleStrength: 0.0,
+    attack: 0.26,
+    release: 0.09,
+    beatRelease: 0.09,
+    contrast: 1.35,
+    blackFloor: 0.06,
+    gamma: 0.8,
+    highlightKnee: 0.32,
+    beatBoost: 0.13,
     presets: STATION_PRESET_POOLS.riot,
   },
   asphalt: {
     label: 'ASPHALT',
     defaultMode: 'ascii',
-    hybridGlow: 0.12,
-    zenGlow: 0.22,
+    hybridGlow: 0.05,
+    zenGlow: 0.09,
     asciiFontSize: 12.5,
-    targetFps: 36,
-    baseFlow: 0.46,
-    cycleMs: 24000,
+    targetFps: 30,
+    baseFlow: 0.48,
+    cycleMs: 26000,
     blendSec: 4.4,
     beatSyncWaitQuiet: false,
     charset: ' .,:;-+=xX$#@',
     colorMix: 0.66,
     secondaryRGB: [68, 220, 255],
-    analysisGain: 0.7,
-    analysisEQ: { type: 'highshelf', frequency: 1700, Q: 0.7, gain: -10 },
+    analysisGain: 0.98,
+    analysisEQ: { type: 'highshelf', frequency: 2400, Q: 0.7, gain: -5 },
     bandWeights: { bass: 0.84, mid: 0.14, high: 0.02 },
     kickMix: { sub: 0.96, mid: 0.04 },
-    kickSensitivity: 1.1,
+    kickSensitivity: 1.08,
     beatFloor: 0.034,
-    attack: 0.28,
-    release: 0.09,
-    beatRelease: 0.095,
-    contrast: 1.24,
-    blackFloor: 0.12,
-    gamma: 1.12,
-    highlightKnee: 0.58,
-    react: [0.026, 0.08, 0.008, 0.03],
-    beatBoost: 0.22,
-    bassFlowBoost: 0.15,
-    sparkleStrength: 0.0,
+    attack: 0.25,
+    release: 0.085,
+    beatRelease: 0.085,
+    contrast: 1.35,
+    blackFloor: 0.055,
+    gamma: 0.78,
+    highlightKnee: 0.32,
+    beatBoost: 0.13,
     presets: STATION_PRESET_POOLS.asphalt,
   },
   pulse: {
     label: 'PULSE',
-    defaultMode: 'hybrid',
-    hybridGlow: 0.18,
-    zenGlow: 0.3,
+    defaultMode: 'ascii',
+    hybridGlow: 0.06,
+    zenGlow: 0.1,
     asciiFontSize: 12,
-    targetFps: 36,
-    baseFlow: 0.5,
-    cycleMs: 24000,
+    targetFps: 30,
+    baseFlow: 0.52,
+    cycleMs: 26000,
     blendSec: 4.8,
     beatSyncWaitQuiet: false,
     charset: ' .,:;-~=+*x#%@',
     colorMix: 0.72,
     secondaryRGB: [32, 224, 255],
-    analysisGain: 0.72,
-    analysisEQ: { type: 'highshelf', frequency: 2000, Q: 0.7, gain: -9 },
+    analysisGain: 1.0,
+    analysisEQ: { type: 'highshelf', frequency: 2400, Q: 0.7, gain: -4 },
     bandWeights: { bass: 0.86, mid: 0.12, high: 0.02 },
     kickMix: { sub: 0.96, mid: 0.04 },
-    kickSensitivity: 1.12,
+    kickSensitivity: 1.1,
     beatFloor: 0.034,
-    attack: 0.3,
-    release: 0.095,
-    beatRelease: 0.1,
-    contrast: 1.22,
-    blackFloor: 0.11,
-    gamma: 1.1,
-    highlightKnee: 0.55,
-    react: [0.028, 0.08, 0.0, 0.03],
-    beatBoost: 0.22,
-    bassFlowBoost: 0.16,
-    sparkleStrength: 0.0,
+    attack: 0.26,
+    release: 0.09,
+    beatRelease: 0.09,
+    contrast: 1.34,
+    blackFloor: 0.055,
+    gamma: 0.78,
+    highlightKnee: 0.3,
+    beatBoost: 0.14,
     presets: STATION_PRESET_POOLS.pulse,
   },
   groove: {
     label: 'GROOVE',
-    defaultMode: 'hybrid',
-    hybridGlow: 0.16,
-    zenGlow: 0.28,
+    defaultMode: 'ascii',
+    hybridGlow: 0.06,
+    zenGlow: 0.1,
     asciiFontSize: 12,
-    targetFps: 36,
-    baseFlow: 0.44,
-    cycleMs: 26000,
+    targetFps: 30,
+    baseFlow: 0.46,
+    cycleMs: 30000,
     blendSec: 5.2,
     beatSyncWaitQuiet: false,
     charset: ' .,:;-~=+*#%@',
     colorMix: 0.7,
     secondaryRGB: [44, 214, 102],
-    analysisGain: 0.74,
-    analysisEQ: { type: 'highshelf', frequency: 1850, Q: 0.7, gain: -9 },
+    analysisGain: 1.0,
+    analysisEQ: { type: 'highshelf', frequency: 2400, Q: 0.7, gain: -4 },
     bandWeights: { bass: 0.84, mid: 0.14, high: 0.02 },
     kickMix: { sub: 0.95, mid: 0.05 },
-    kickSensitivity: 1.1,
+    kickSensitivity: 1.08,
     beatFloor: 0.032,
-    attack: 0.26,
+    attack: 0.24,
     release: 0.085,
-    beatRelease: 0.09,
-    contrast: 1.2,
-    blackFloor: 0.11,
-    gamma: 1.1,
-    highlightKnee: 0.55,
-    react: [0.019, 0.11, 0.008, 0.05],
-    beatBoost: 0.19,
-    bassFlowBoost: 0.14,
-    sparkleStrength: 0.0,
+    beatRelease: 0.08,
+    contrast: 1.32,
+    blackFloor: 0.055,
+    gamma: 0.78,
+    highlightKnee: 0.3,
+    beatBoost: 0.12,
     presets: STATION_PRESET_POOLS.groove,
   },
   fuzz: {
     label: 'FUZZ',
-    defaultMode: 'hybrid',
-    hybridGlow: 0.16,
-    zenGlow: 0.28,
+    defaultMode: 'ascii',
+    hybridGlow: 0.06,
+    zenGlow: 0.1,
     asciiFontSize: 12.5,
-    targetFps: 36,
-    baseFlow: 0.44,
-    cycleMs: 26000,
+    targetFps: 30,
+    baseFlow: 0.46,
+    cycleMs: 28000,
     blendSec: 5.6,
     beatSyncWaitQuiet: false,
     charset: " .,:;'~^*oO8@",
     colorMix: 0.74,
     secondaryRGB: [224, 62, 168],
-    analysisGain: 0.72,
-    analysisEQ: { type: 'highshelf', frequency: 1900, Q: 0.7, gain: -9 },
+    analysisGain: 1.0,
+    analysisEQ: { type: 'highshelf', frequency: 2400, Q: 0.7, gain: -4 },
     bandWeights: { bass: 0.78, mid: 0.18, high: 0.04 },
     kickMix: { sub: 0.92, mid: 0.08 },
-    kickSensitivity: 1.08,
+    kickSensitivity: 1.06,
     beatFloor: 0.034,
-    attack: 0.25,
+    attack: 0.24,
     release: 0.085,
-    beatRelease: 0.09,
-    contrast: 1.2,
-    blackFloor: 0.11,
-    gamma: 1.08,
-    highlightKnee: 0.54,
-    react: [0.016, 0.10, 0.004, 0.05],
-    beatBoost: 0.18,
-    bassFlowBoost: 0.12,
-    sparkleStrength: 0.0,
+    beatRelease: 0.08,
+    contrast: 1.32,
+    blackFloor: 0.055,
+    gamma: 0.78,
+    highlightKnee: 0.3,
+    beatBoost: 0.11,
     presets: STATION_PRESET_POOLS.fuzz,
   },
   nocturne: {
     label: 'NOCTURNE',
-    defaultMode: 'hybrid',
-    hybridGlow: 0.14,
-    zenGlow: 0.24,
+    defaultMode: 'ascii',
+    hybridGlow: 0.05,
+    zenGlow: 0.09,
     asciiFontSize: 12.5,
-    targetFps: 36,
-    baseFlow: 0.38,
-    cycleMs: 28000,
+    targetFps: 30,
+    baseFlow: 0.42,
+    cycleMs: 34000,
     blendSec: 6.2,
     beatSyncWaitQuiet: true,
     charset: ' .,:;-~=+*#%@',
     colorMix: 0.66,
     secondaryRGB: [158, 92, 255],
-    analysisGain: 0.7,
-    analysisEQ: { type: 'highshelf', frequency: 1650, Q: 0.7, gain: -11 },
+    analysisGain: 1.05,
+    analysisEQ: { type: 'highshelf', frequency: 2400, Q: 0.7, gain: -4 },
     bandWeights: { bass: 0.84, mid: 0.14, high: 0.02 },
     kickMix: { sub: 0.96, mid: 0.04 },
-    kickSensitivity: 1.06,
+    kickSensitivity: 1.04,
     beatFloor: 0.032,
     attack: 0.2,
     release: 0.075,
-    beatRelease: 0.075,
-    contrast: 1.18,
-    blackFloor: 0.13,
-    gamma: 1.14,
-    highlightKnee: 0.6,
-    react: [0.006, 0.04, 0.0, 0.09],
-    beatBoost: 0.16,
-    bassFlowBoost: 0.08,
-    sparkleStrength: 0.0,
+    beatRelease: 0.07,
+    contrast: 1.35,
+    blackFloor: 0.045,
+    gamma: 0.74,
+    highlightKnee: 0.3,
+    beatBoost: 0.08,
     presets: STATION_PRESET_POOLS.nocturne,
   },
 };
@@ -243,34 +226,31 @@ export const STATION_VISUAL_PROFILES = {
 const DEFAULT_VISUAL_PROFILE = {
   label: 'DEFAULT',
   defaultMode: 'ascii',
-  hybridGlow: 0.14,
-  zenGlow: 0.24,
+  hybridGlow: 0.05,
+  zenGlow: 0.09,
   asciiFontSize: 12.5,
-  targetFps: 36,
-  baseFlow: 0.45,
-  cycleMs: 24000,
+  targetFps: 30,
+  baseFlow: 0.46,
+  cycleMs: 28000,
   blendSec: 4.8,
   beatSyncWaitQuiet: false,
   charset: FALLBACK_CHARSET,
   colorMix: 0.68,
   secondaryRGB: [180, 220, 255],
-  analysisGain: 0.72,
-  analysisEQ: { type: 'highshelf', frequency: 1900, Q: 0.7, gain: -9 },
+  analysisGain: 1.0,
+  analysisEQ: { type: 'highshelf', frequency: 2400, Q: 0.7, gain: -4 },
   bandWeights: { bass: 0.82, mid: 0.16, high: 0.02 },
   kickMix: { sub: 0.95, mid: 0.05 },
-  kickSensitivity: 1.1,
+  kickSensitivity: 1.06,
   beatFloor: 0.034,
-  attack: 0.26,
+  attack: 0.24,
   release: 0.085,
-  beatRelease: 0.09,
-  contrast: 1.22,
-  blackFloor: 0.115,
-  gamma: 1.1,
-  highlightKnee: 0.56,
-  react: [0.02, 0.08, 0.0, 0.04],
-  beatBoost: 0.19,
-  bassFlowBoost: 0.12,
-  sparkleStrength: 0.0,
+  beatRelease: 0.08,
+  contrast: 1.34,
+  blackFloor: 0.055,
+  gamma: 0.78,
+  highlightKnee: 0.3,
+  beatBoost: 0.11,
   presets: [],
 };
 
@@ -421,7 +401,6 @@ export function createVisualizer({
   let activeProfile = DEFAULT_VISUAL_PROFILE;
   let lastAppliedBodyMode = '';
   let currentGlow = DEFAULT_VISUAL_PROFILE.hybridGlow;
-  let lastCssGlow = -1;
   let lastFrameTimeMs = 0;
 
   // Web Audio graph & zero-allocation rolling AGC + raw kick-onset beat detector
@@ -546,13 +525,13 @@ export function createVisualizer({
     if (typeof hybridGlowOverride === 'number' && Number.isFinite(hybridGlowOverride)) {
       return Math.max(0, Math.min(0.5, hybridGlowOverride));
     }
-    return Math.max(0, Math.min(0.5, Number(activeProfile.hybridGlow) || 0.18));
+    return Math.max(0, Math.min(0.5, Number(activeProfile.hybridGlow) || 0.05));
   }
 
   function resolveEffectiveZenGlow() {
     const base = resolveEffectiveHybridGlow();
     if (typeof hybridGlowOverride === 'number' && Number.isFinite(hybridGlowOverride)) {
-      return Math.min(0.5, base + 0.12);
+      return Math.min(0.5, base + 0.06);
     }
     return Math.max(base, Math.min(0.5, Number(activeProfile.zenGlow) || base));
   }
@@ -574,18 +553,15 @@ export function createVisualizer({
   }
 
   function resolveEffectiveFlowSpeed() {
-    const base = Number(activeProfile.baseFlow) || 0.45;
+    const base = Number(activeProfile.baseFlow) || 0.46;
     // Smooth perceptual curve keeps low/mid/high Flow Speed hypnotic without erratic speed jumps
     const curved = Math.pow(Math.max(0.4, Math.min(1.8, flowSpeed)), 0.92);
     return Math.max(0.16, Math.min(1.15, base * curved));
   }
 
   function resolveRenderTargetFps() {
-    // Strictly decoupled from flowSpeed so motion stays silky at >= 30 FPS on mobile & PC
-    if (isNarrowOrTouch()) {
-      return 32;
-    }
-    return Math.max(32, Number(activeProfile.targetFps) || 36);
+    // Locked to 30 FPS on Desktop & Mobile (exact divisor of 60/120 Hz -> zero pulldown judder, lower GPU load)
+    return 30;
   }
 
   function getRawActiveCharset() {
@@ -598,12 +574,7 @@ export function createVisualizer({
   function syncBodyModeClasses({ snapGlow = false } = {}) {
     const eff = resolveEffectiveMode();
     if (snapGlow) {
-      currentGlow = resolveTargetHybridGlow();
-    }
-    const glowCss = Math.round(currentGlow * 100) / 100;
-    if (Math.abs(glowCss - lastCssGlow) >= 0.005) {
-      document.documentElement.style.setProperty('--hybrid-glow', glowCss.toFixed(2));
-      lastCssGlow = glowCss;
+      currentGlow = eff === 'hybrid' ? resolveTargetHybridGlow() : 0;
     }
     if (lastAppliedBodyMode !== eff) {
       document.body.classList.remove('viz-mode-off', 'viz-mode-ascii', 'viz-mode-hybrid', 'viz-mode-fluid');
@@ -1231,8 +1202,8 @@ export function createVisualizer({
   function recomputeBandBins() {
     if (!analyser || !audioCtx) return;
     const binCount = analyser.frequencyBinCount;
-    const hzPerBin = (audioCtx.sampleRate || 44100) / (analyser.fftSize || 512);
-    // Focus kick/bass detection strictly on sub-bass / kick (35-130 Hz)
+    const hzPerBin = (audioCtx.sampleRate || 48000) / (analyser.fftSize || 2048);
+    // Multi-bin sub-bass/kick window (35-130 Hz -> 4-5 distinct bins @ 2048 FFT)
     bassBinStart = Math.max(1, Math.floor(35 / hzPerBin));
     subBassBinEnd = Math.min(binCount - 1, Math.max(bassBinStart + 1, Math.ceil(130 / hzPerBin)));
     bassBinEnd = Math.min(binCount - 1, Math.max(subBassBinEnd + 1, Math.ceil(180 / hzPerBin)));
@@ -1376,8 +1347,8 @@ export function createVisualizer({
     const w = activeProfile.bandWeights || DEFAULT_VISUAL_PROFILE.bandWeights;
     sEnergy = Math.max(0, Math.min(1, w.bass * sBass + w.mid * sMid + w.high * sHigh));
 
-    const beatAtk = 1 - Math.pow(1 - 0.44, frames60);
-    const beatRel = 1 - Math.pow(1 - Math.min(0.18, activeProfile.beatRelease || 0.09), frames60);
+    const beatAtk = 1 - Math.pow(1 - 0.26, frames60);
+    const beatRel = 1 - Math.pow(1 - Math.min(0.18, activeProfile.beatRelease || 0.08), frames60);
     beatFlux += (normBeat > beatFlux ? beatAtk : beatRel) * (normBeat - beatFlux);
 
     return true;
@@ -1618,12 +1589,9 @@ export function createVisualizer({
       if (Math.abs(targetGlow - currentGlow) < 0.001) {
         currentGlow = targetGlow;
       }
-      const glowCss = Math.round(currentGlow * 100) / 100;
-      if (Math.abs(glowCss - lastCssGlow) >= 0.005) {
-        document.documentElement.style.setProperty('--hybrid-glow', glowCss.toFixed(2));
-        lastCssGlow = glowCss;
-      }
       backdropAlpha = Math.max(0.5, Math.min(1, 1 - currentGlow));
+    } else {
+      currentGlow = 0;
     }
 
     const fontSize = resolveEffectiveAsciiFontSize();
@@ -1635,9 +1603,7 @@ export function createVisualizer({
     const bannerAlpha = getBannerAlpha();
     const bKey = bannerAlpha > 0.005 ? ensureBannerCanvas(cols, rows, metrics.charW, metrics.cellH) : '';
 
-    const audioDensityLift = Math.min(0.13, sBass * 0.06 + beatFlux * 0.08);
-    const effectiveContrast = (activeProfile.contrast || 1.22) * (1 + audioDensityLift);
-    const contourGain = 2.6 + sBass * 0.55 + beatFlux * 0.45;
+    const contourGain = 2.6 + sBass * 0.45 + beatFlux * 0.35;
 
     asciiRenderer.render({
       sourceCanvas,
@@ -1653,20 +1619,15 @@ export function createVisualizer({
       secondaryRGB: activeProfile.secondaryRGB || DEFAULT_VISUAL_PROFILE.secondaryRGB,
       backdropAlpha,
       colorMix: activeProfile.colorMix ?? 0.68,
-      blackFloor: activeProfile.blackFloor ?? 0.115,
-      contrast: effectiveContrast,
-      gamma: activeProfile.gamma || 1.1,
-      highlightKnee: activeProfile.highlightKnee || 0.56,
+      blackFloor: activeProfile.blackFloor ?? 0.055,
+      contrast: activeProfile.contrast || 1.34,
+      gamma: activeProfile.gamma || 0.78,
+      highlightKnee: activeProfile.highlightKnee || 0.3,
       contours: asciiContours,
       contourGain,
       bass: sBass,
-      mid: sMid,
-      high: sHigh,
       beat: beatFlux,
-      energy: sEnergy,
-      react: activeProfile.react || DEFAULT_VISUAL_PROFILE.react,
       beatBoost: Number(activeProfile.beatBoost) || DEFAULT_VISUAL_PROFILE.beatBoost,
-      sparkleStrength: Number(activeProfile.sparkleStrength) || 0.0,
       bannerCanvas: bKey ? bannerCanvas : null,
       bannerKey: bKey,
       bannerAlpha,
@@ -1816,13 +1777,12 @@ export function createVisualizer({
 
     if (isButterchurnActive()) {
       tickMonotonicPresetCycle(nowMs);
-      // Render cadence stays locked at smooth >= 30 FPS regardless of flowSpeed.
-      // flowSpeed strictly scales Butterchurn's animation elapsedTime so motion slows/speeds
-      // fluidly without ever dropping frame rate.
+      // Render cadence locked to clean 30 FPS (exact divisor of 60/120 Hz -> zero pulldown judder).
+      // Constant per-frame elapsedTime keeps Butterchurn's 120-frame FPS estimator rock-solid with zero bass-speed crackings.
       const renderTargetFps = resolveRenderTargetFps();
       const minFrameMs = 1000 / renderTargetFps;
       const elapsedBc = nowMs - lastBcRenderMs;
-      if (lastBcRenderMs === 0 || elapsedBc >= minFrameMs - 1.5) {
+      if (lastBcRenderMs === 0 || elapsedBc >= minFrameMs - 1.8) {
         const bcDt = lastBcRenderMs > 0 ? Math.min(0.1, Math.max(1 / 120, elapsedBc / 1000)) : 1 / renderTargetFps;
         const effFlow = resolveEffectiveFlowSpeed();
         if (lastBcRenderMs > 0 && elapsedBc > 4 && elapsedBc < 500) {
@@ -1837,10 +1797,7 @@ export function createVisualizer({
           if (bcViz.outputGl) {
             ctx.setTransform(1, 0, 0, 1, 0, 0);
           }
-          const bassFlowBoost = Number(activeProfile.bassFlowBoost) || 0.12;
-          const bassEnv = Math.max(0, Math.min(1, sBass * 0.72 + beatFlux * 0.28));
-          const dynamicFlow = effFlow * (1 + bassEnv * bassFlowBoost);
-          bcViz.render({ elapsedTime: bcDt * dynamicFlow });
+          bcViz.render({ elapsedTime: (1 / renderTargetFps) * effFlow });
           renderedOk = true;
           consecutiveRenderErrors = 0;
         } catch (err) {

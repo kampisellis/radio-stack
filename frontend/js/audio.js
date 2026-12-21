@@ -45,8 +45,8 @@ export function createAudioEngine({
   let webAudioBound = false; // true only if createMediaElementSource hijacked audioEl
   let analysisReady = false;
   let routingMode = 'unbound'; // 'unbound' | 'capture-stream' | 'native-ios-unbound' | 'media-element' | 'party-worklet'
-  let currentAnalysisGain = 0.72;
-  let currentAnalysisEQ = { type: 'highshelf', frequency: 1900, Q: 0.7, gain: -9 };
+  let currentAnalysisGain = 1.0;
+  let currentAnalysisEQ = { type: 'highshelf', frequency: 2400, Q: 0.7, gain: -4 };
 
   // Opt-in Party Mode Web Audio nodes (AudioWorklet -> masterGain + analysisFilterNode)
   let partyMode = false;
@@ -447,21 +447,22 @@ export function createAudioEngine({
     if (!audioCtx) return;
     if (!analyserNode) {
       analyserNode = audioCtx.createAnalyser();
-      analyserNode.fftSize = 512;
-      // Balanced 0.56 time constant tracks sub-bass/kick pulses responsively without nervous flicker
-      analyserNode.smoothingTimeConstant = 0.56;
+      // 2048 FFT gives ~23.4 Hz/bin @ 48 kHz (4-5 distinct bins in 35-130 Hz sub-bass/kick range, zero extra CPU load)
+      analyserNode.fftSize = 2048;
+      // Smooth 0.74 time constant tracks musical sub-bass/kick flow cleanly without nervous flicker
+      analyserNode.smoothingTimeConstant = 0.74;
     }
     if (!analysisFilterNode) {
       analysisFilterNode = audioCtx.createBiquadFilter();
       applyEQParamsToNode(analysisFilterNode, currentAnalysisEQ);
     }
     if (!analysisCompressorNode && typeof audioCtx.createDynamicsCompressor === 'function') {
-      // Soft-knee dynamics leveler on the parallel analysis branch ONLY (never touches audible playback):
-      // tames sudden 12-18 dB snare/kick/drop surges so Butterchurn's imm/longAvg ratios stay fluid and flash-free.
+      // Gentle soft-knee safety limiter on the parallel analysis branch ONLY (never touches audible playback):
+      // preserves natural musical dynamics for Butterchurn while taming sudden peak clips/flashes.
       analysisCompressorNode = audioCtx.createDynamicsCompressor();
-      analysisCompressorNode.threshold.value = -24;
-      analysisCompressorNode.knee.value = 20;
-      analysisCompressorNode.ratio.value = 6;
+      analysisCompressorNode.threshold.value = -14;
+      analysisCompressorNode.knee.value = 18;
+      analysisCompressorNode.ratio.value = 3;
       analysisCompressorNode.attack.value = 0.008;
       analysisCompressorNode.release.value = 0.22;
     }
@@ -553,7 +554,7 @@ export function createAudioEngine({
   }
 
   function setAnalysisGain(gain) {
-    const clamped = Math.max(0.25, Math.min(2.2, Number(gain) || 0.84));
+    const clamped = Math.max(0.25, Math.min(2.2, Number(gain) || 1.0));
     currentAnalysisGain = clamped;
     if (analysisGainNode && audioCtx) {
       try {

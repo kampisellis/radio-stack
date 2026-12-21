@@ -24,7 +24,6 @@ uniform sampler2D u_source;
 uniform sampler2D u_atlas;
 uniform sampler2D u_banner;
 
-uniform vec2 u_res;
 uniform vec2 u_grid;
 uniform float u_charCount;
 
@@ -41,13 +40,8 @@ uniform float u_contours;
 uniform float u_contourGain;
 
 uniform float u_bass;
-uniform float u_mid;
-uniform float u_high;
 uniform float u_beat;
-uniform float u_energy;
-uniform vec4 u_react; // x: kickZoom, y: swellStrength, z: bassSwayY, w: calmBreath
 uniform float u_beatBoost;
-uniform float u_sparkle;
 uniform float u_bannerAlpha;
 
 vec3 rgb2hsv(vec3 c) {
@@ -83,17 +77,6 @@ vec3 hsv2rgb(vec3 hsv) {
   return rgb + vec3(m);
 }
 
-vec2 applyAudioUV(vec2 uv) {
-  // Smooth, hypnotic low-end breathing driven strictly by sub-bass & kick envelopes (zero jitter)
-  float bassBreathe = clamp(u_beat * 0.58 + u_bass * 0.52, 0.0, 1.05);
-  float swellDrive = u_react.y * u_bass * 0.022;
-  float zoom = 1.0 - clamp(u_react.x * bassBreathe + swellDrive, 0.0, 0.036);
-  vec2 centered = uv - 0.5;
-  vec2 p = centered * zoom + 0.5;
-  p.y += u_react.z * (u_bass * 0.72 + u_beat * 0.28);
-  return clamp(p, vec2(0.002), vec2(0.998));
-}
-
 float luma(vec3 c) {
   return dot(c, vec3(0.299, 0.587, 0.114));
 }
@@ -116,18 +99,17 @@ void main() {
   vec2 cellIdx = floor(cellPos);
   vec2 localUV = fract(cellPos);
   vec2 cellCenterUV = (cellIdx + 0.5) / u_grid;
-  vec2 srcUV = applyAudioUV(cellCenterUV);
 
-  vec3 srcCol = texture(u_source, srcUV).rgb;
+  vec3 srcCol = texture(u_source, cellCenterUV).rgb;
   float lum = luma(srcCol);
 
-  // Adaptive anti-washout & flash ceiling inside single pass
+  // Adaptive anti-washout & flash ceiling inside single pass (threshold 0.33 lets crisp visuals breathe)
   float bgProbe = probeTrimmedMeanLuma();
-  float washExcess = max(0.0, bgProbe - 0.26);
-  float effBlackFloor = clamp(u_blackFloor + washExcess * 0.48, u_blackFloor, 0.34);
-  float washDamp = 1.0 / (1.0 + washExcess * 1.35);
+  float washExcess = max(0.0, bgProbe - 0.33);
+  float effBlackFloor = clamp(u_blackFloor + washExcess * 0.45, u_blackFloor, 0.32);
+  float washDamp = 1.0 / (1.0 + washExcess * 1.45);
 
-  // Embedded ASCII track title banner mask (Desktop + Mobile, zero cost when inactive)
+  // Embedded ASCII track title banner mask (Desktop, zero cost when inactive)
   float tAlpha = 0.0;
   if (u_bannerAlpha > 0.005) {
     tAlpha = texture(u_banner, cellCenterUV).a * u_bannerAlpha;
@@ -145,19 +127,18 @@ void main() {
     float val = 0.0;
     if (u_contours > 0.5) {
       vec2 texel = 1.0 / max(u_grid, vec2(1.0));
-      float rLum = luma(texture(u_source, applyAudioUV(cellCenterUV + vec2(texel.x, 0.0))).rgb);
-      float dLum = luma(texture(u_source, applyAudioUV(cellCenterUV - vec2(0.0, texel.y))).rgb);
+      float rLum = luma(texture(u_source, clamp(cellCenterUV + vec2(texel.x, 0.0), vec2(0.002), vec2(0.998))).rgb);
+      float dLum = luma(texture(u_source, clamp(cellCenterUV - vec2(0.0, texel.y), vec2(0.002), vec2(0.998))).rgb);
       float grad = abs(lum - rLum) + abs(lum - dLum);
-      float rawC = max(0.0, grad * u_contourGain + max(0.0, lum - effBlackFloor) * 0.20) * washDamp;
+      float rawC = max(0.0, grad * u_contourGain + max(0.0, lum - effBlackFloor) * 0.24) * washDamp;
       val = clamp(rawC / (1.0 + u_highlightKnee * rawC), 0.0, 0.999);
     } else {
       float invSpan = 1.0 / max(0.35, 1.0 - effBlackFloor);
       float floored = max(0.0, (lum - effBlackFloor) * invSpan);
       if (floored > 0.001) {
-        // Warm, bounded bass-driven density breathing (Reinhard knee + washDamp prevent flashes/strobes)
-        float beatDensity = 1.0 + min(0.24, u_beat * u_beatBoost + u_bass * 0.065);
-        float lifted = pow(floored, u_gamma) * u_contrast * beatDensity * washDamp;
-        // True Reinhard soft-knee compression prevents bright veils and sudden peak jumps
+        // Single clean midtone-lifting tone curve (gamma < 1.0 lifts dark presets cleanly;
+        // soft Reinhard shoulder preserves full charset reach to #%@ with zero discrete beat jumping)
+        float lifted = pow(floored, u_gamma) * u_contrast * washDamp;
         val = clamp(lifted / (1.0 + u_highlightKnee * lifted), 0.0, 0.999);
       }
     }
@@ -191,14 +172,11 @@ void main() {
       outS = clamp(mix(srcHsv.y, max(srcHsv.y, targetHsv.y * 0.84), themeWeight * 0.55), 0.14, 1.0);
     }
 
-    // Soft-knee luminance ceiling (raw src white cannot bypass highlight compression; zero strobe lift)
-    float swellLift = u_react.y * u_bass * 0.08;
-    float calmBreath = u_react.w * (u_bass * 0.78 + u_energy * 0.22) * 0.65;
-    float beatLift = min(0.20, u_beat * (0.07 + u_beatBoost * 0.28) + u_bass * 0.065 + swellLift + calmBreath);
-    float srcSoft = (srcHsv.z * washDamp) / (1.0 + 0.55 * srcHsv.z);
-    float baseV = mix(pow(val, 0.90), srcSoft, 0.32);
-    float rawV = baseV * (0.82 + beatLift);
-    float outV = clamp(rawV / (1.0 + 0.24 * rawV), 0.08, 0.84);
+    // Unified crisp glyph brightness + pure smooth continuous sub-bass/beat luminance breathing (zero strobes/crackings)
+    float beatEnv = clamp(u_bass * 0.62 + u_beat * 0.38, 0.0, 1.0);
+    float gentleBeatGlow = beatEnv * u_beatBoost;
+    float baseV = mix(0.24, 0.88, pow(val, 0.74));
+    float outV = clamp(baseV * washDamp * (1.0 + gentleBeatGlow), 0.16, 0.88);
 
     glyphCol = hsv2rgb(vec3(outH, outS, outV));
   }
@@ -364,7 +342,6 @@ export function createAsciiRenderer(asciiEl) {
       u_source: gl.getUniformLocation(program, 'u_source'),
       u_atlas: gl.getUniformLocation(program, 'u_atlas'),
       u_banner: gl.getUniformLocation(program, 'u_banner'),
-      u_res: gl.getUniformLocation(program, 'u_res'),
       u_grid: gl.getUniformLocation(program, 'u_grid'),
       u_charCount: gl.getUniformLocation(program, 'u_charCount'),
       u_bg: gl.getUniformLocation(program, 'u_bg'),
@@ -379,13 +356,8 @@ export function createAsciiRenderer(asciiEl) {
       u_contours: gl.getUniformLocation(program, 'u_contours'),
       u_contourGain: gl.getUniformLocation(program, 'u_contourGain'),
       u_bass: gl.getUniformLocation(program, 'u_bass'),
-      u_mid: gl.getUniformLocation(program, 'u_mid'),
-      u_high: gl.getUniformLocation(program, 'u_high'),
       u_beat: gl.getUniformLocation(program, 'u_beat'),
-      u_energy: gl.getUniformLocation(program, 'u_energy'),
-      u_react: gl.getUniformLocation(program, 'u_react'),
       u_beatBoost: gl.getUniformLocation(program, 'u_beatBoost'),
-      u_sparkle: gl.getUniformLocation(program, 'u_sparkle'),
       u_bannerAlpha: gl.getUniformLocation(program, 'u_bannerAlpha'),
     };
 
@@ -604,13 +576,8 @@ export function createAsciiRenderer(asciiEl) {
     contours,
     contourGain,
     bass,
-    mid,
-    high,
     beat,
-    energy,
-    react,
     beatBoost,
-    sparkleStrength,
     bannerCanvas,
     bannerKey,
     bannerAlpha,
@@ -644,7 +611,6 @@ export function createAsciiRenderer(asciiEl) {
       gl.uniform1i(u.u_source, 0);
       gl.uniform1i(u.u_atlas, 1);
       gl.uniform1i(u.u_banner, 2);
-      gl.uniform2f(u.u_res, asciiEl.width, asciiEl.height);
       gl.uniform2f(u.u_grid, cols, rows);
       gl.uniform1f(u.u_charCount, chars.length);
 
@@ -666,13 +632,8 @@ export function createAsciiRenderer(asciiEl) {
       gl.uniform1f(u.u_contourGain, contourGain);
 
       gl.uniform1f(u.u_bass, bass);
-      gl.uniform1f(u.u_mid, mid);
-      gl.uniform1f(u.u_high, high);
       gl.uniform1f(u.u_beat, beat);
-      gl.uniform1f(u.u_energy, energy);
-      gl.uniform4f(u.u_react, react[0], react[1], react[2], react[3]);
-      gl.uniform1f(u.u_beatBoost, typeof beatBoost === 'number' ? beatBoost : 0.35);
-      gl.uniform1f(u.u_sparkle, sparkleStrength);
+      gl.uniform1f(u.u_beatBoost, typeof beatBoost === 'number' ? beatBoost : 0.11);
       gl.uniform1f(u.u_bannerAlpha, bannerAlpha);
 
       gl.drawArrays(gl.TRIANGLES, 0, 3);

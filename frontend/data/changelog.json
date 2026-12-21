@@ -1,6 +1,17 @@
 [
   {
     "date": "2026-12-21",
+    "version": "v0.8.0",
+    "title": "Crisp Pure ASCII Redesign, Smooth 30 FPS Butterchurn Flow & Cleaner Audio Feed",
+    "entries": [
+      "Switched all 6 stations to Pure Crisp ASCII by default on Desktop & Mobile (zero blurry hybrid bleed, zero-copy GPU upload skipping the redundant 2D canvas blit; Hybrid remains available as a gentler 5-6% opt-in in Settings/Dev Menu).",
+      "Replaced the stacked triple-dimming shader stages with a single midtone-lifting GPU tone curve (blackFloor 0.045-0.060, gamma 0.74-0.80, contrast 1.32-1.35, highlightKnee 0.30-0.32, unified brightness ceiling 0.88) so dark stations like NOCTURNE render crisp, bright, full-charset ASCII on pure #000000 black while keeping the single-pass 5-point washout guard (0 flashes, 0 washouts).",
+      "Eliminated bass-driven elapsedTime jitter, UV grid-zoom aliasing and discrete glyph crackings: locked Butterchurn to an exact 30 FPS cadence with constant per-frame elapsedTime, upgraded the parallel analysis branch to fftSize 2048 (multi-bin 35-130 Hz sub-bass, smoothing 0.74, soft -14 dB / 3:1 limiter, -4..-5 dB highshelf @ 2400 Hz, gain 0.95-1.05) so presets react organically to music while the ASCII shader applies only silky continuous luminance breathing.",
+      "Lightened #edge-vignette (0.54 -> 0.30) so visuals stay vivid near panel edges outside Zen Mode, removed dead GPU uniforms and unused CSS vars, and updated the Zen Mode settings help text for the v0.7.8 timeline."
+    ]
+  },
+  {
+    "date": "2026-12-21",
     "version": "v0.7.8",
     "title": "Cleaner Multi-Artist Tags & Slower, Calmer Pre-Zen Drift Timeline",
     "entries": [
