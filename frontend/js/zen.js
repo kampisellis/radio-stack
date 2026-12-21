@@ -1,20 +1,29 @@
-/* zen.js — idle auto-fade controller with pre-Zen uncanny text drift & slow return (default 60s: 20s drift, 60s fade-out, 0=OFF, enabled by default on desktop & touch) */
+/* zen.js — idle auto-fade controller with pre-Zen uncanny text drift & slow return
+ * (default 60s: 0-15s untouched, 15-35s ~20s drift, 35-50s tilted hold, 50-60s 10s Zen fade-out;
+ *  wake: ~1.05s panels fade-in, ~10s letter return, unwrap at 11s; 0=OFF; enabled by default on desktop & touch) */
 
 const DEFAULT_DELAY_SEC = 60;
-const UNWRAP_AFTER_MS = 4900;
+// Letter return transitions in zen.css max out at ~10.58s (10.2s + 0.38s stagger) -> unwrap safely after.
+const UNWRAP_AFTER_MS = 11000;
+// Must match zen.css `body.zen-active ... { transition: opacity 10s ease-in-out }`.
+const ZEN_FADE_OUT_MS = 10000;
 const WAKE_CLICK_TTL_MS = 450;
 const MAX_DRIFT_CHARS = 400;
 const DRIFT_VARIANTS = 16;
 
 function computePhaseTimingsMs(totalDelaySec) {
   const totalMs = Math.max(2, Math.min(300, Math.round(totalDelaySec))) * 1000;
-  // Default 60s -> drift starts at 20s (1/3), holds ~30s after ~10s tilt, slow Zen fade-out at 60s.
-  // Scales proportionally for custom values (e.g. 30s -> 10s/30s, 120s -> 40s/120s) with safe 1s floors.
-  const driftStartMs = Math.max(1000, Math.min(totalMs - 1000, Math.round(totalMs / 3)));
+  // Default 60s -> drift starts at 15s (1/4; ~20s tilt reaches final angles ~35s), Zen fade-out starts
+  // at 50s so the 10s opacity fade completes exactly at zenDelay (60s).
+  // Custom values: drift stays proportional (1/4) and the fade is anchored to end at zenDelay, with
+  // safe 1s floors (e.g. 30s -> 7.5s/20s, 120s -> 30s/110s, 10s -> 2.5s/3.5s, 2s -> 1s/2s).
+  const driftStartMs = Math.max(1000, Math.min(totalMs - 1000, Math.round(totalMs / 4)));
+  const fadeStartMs = Math.min(totalMs, Math.max(driftStartMs + 1000, totalMs - ZEN_FADE_OUT_MS));
   return {
     totalMs,
     driftStartMs,
-    phase2DelayMs: totalMs - driftStartMs,
+    fadeStartMs,
+    phase2DelayMs: fadeStartMs - driftStartMs,
   };
 }
 
@@ -447,7 +456,7 @@ export function createZenController({ isBlocked }) {
       });
     }
 
-    // Phase 2: after ~10s drift + ~30s tilted hold (40s total on default 60s), fade smoothly into Zen Mode
+    // Phase 2: after ~20s drift + ~15s tilted hold (50s total on default 60s), fade slowly (10s) into Zen Mode
     phase2Timer = window.setTimeout(() => {
       phase2Timer = null;
       if (!driftActive) return;
@@ -458,12 +467,13 @@ export function createZenController({ isBlocked }) {
   function armTimer() {
     clearIdleTimer();
     if (!enabled || delaySec <= 0) return;
-    const { totalMs, driftStartMs, phase2DelayMs } = computePhaseTimingsMs(delaySec);
+    const { fadeStartMs, driftStartMs, phase2DelayMs } = computePhaseTimingsMs(delaySec);
     if (prefersReducedMotion()) {
+      // No letter drift: UI stays untouched, then the same 10s fade completes at zenDelay.
       idleTimer = window.setTimeout(() => {
         idleTimer = null;
         enterZenPhase2();
-      }, totalMs);
+      }, fadeStartMs);
       return;
     }
     idleTimer = window.setTimeout(() => {

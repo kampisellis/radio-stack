@@ -326,6 +326,24 @@ function normKey(s) {
     .toLowerCase();
 }
 
+// Matches either a literal HTML entity (kept intact, e.g. "&amp;") or an ASCII ';' artist separator.
+const ARTIST_SEP_RE = /(&#?[A-Za-z0-9]+;)|\s*;\s*/g;
+
+/**
+ * Display-only: turns multi-artist ID3 separators into commas
+ * ("Air; Beth Hirsch" / "Artist A;Artist B" -> "Air, Beth Hirsch" / "Artist A, Artist B").
+ * Only ever applied to the ARTIST part, so Greek question marks at the end of titles
+ * ("Τι άλλο να κάνω;") stay untouched. Never used for API payloads (hearts/chat/report send no track strings).
+ */
+export function formatArtistDisplay(artist) {
+  if (typeof artist !== 'string' || artist.indexOf(';') === -1) return artist;
+  return artist
+    .replace(ARTIST_SEP_RE, (m, entity) => entity || ', ')
+    .replace(/(?:\s*,\s*){2,}/g, ', ')
+    .replace(/^[\s,]+|[\s,]+$/g, '')
+    .replace(/\s{2,}/g, ' ');
+}
+
 /**
  * Normalizes and deduplicates track Artist & Title so UI never shows 3 fields
  * (no album injected into track display) or duplicated "Artist - Artist - Title".
@@ -354,11 +372,11 @@ export function normalizeTrackParts(np) {
   }
 
   if (!isUnknownArtist && title) {
-    const artistKey = normKey(artist);
+    const artistKey = normKey(formatArtistDisplay(artist));
     for (let pass = 0; pass < 2; pass++) {
       const pair = splitDashPair(title);
       if (!pair) break;
-      if (normKey(pair[0]) === artistKey) {
+      if (normKey(formatArtistDisplay(pair[0])) === artistKey) {
         title = pair[1];
         continue;
       }
@@ -369,7 +387,7 @@ export function normalizeTrackParts(np) {
   }
 
   return {
-    artist: isUnknownArtist ? '' : artist,
+    artist: isUnknownArtist ? '' : formatArtistDisplay(artist),
     title,
   };
 }

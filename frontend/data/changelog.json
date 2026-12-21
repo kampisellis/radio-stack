@@ -1,5 +1,15 @@
 [
   {
+    "date": "2026-12-21",
+    "version": "v0.7.8",
+    "title": "Cleaner Multi-Artist Tags & Slower, Calmer Pre-Zen Drift Timeline",
+    "entries": [
+      "Multi-artist ID3 tags separated by semicolons (e.g. \"Air; Beth Hirsch\" or \"Artist A;Artist B\") are now displayed as \"Air, Beth Hirsch\" across the trackbar, Desktop ASCII title, Mobile title card, RECENTLY_PLAYED, <3_TRACKS, the browser tab title and lock-screen media controls. Display-only: only the artist part is touched, so Greek question marks in song titles (\"Τι άλλο να κάνω;\") stay intact and nothing sent to the backend changes.",
+      "Re-timed the default 60s idle timeline: the UI stays untouched for 15s, letters then tilt very slowly over ~20s (18.5-20.4s ease-in-out + 0-1.5s async delay), hold calmly until 50s, and floating panels fade out over a slow 10s so Zen Mode is fully reached at 60s. Custom delays keep a proportional drift start with the fade anchored to end at the chosen delay (0 = OFF).",
+      "On wake (mouse, tap or key) panels return in ~1s so the UI is immediately usable, while the letters drift back to 0deg/0px very slowly over ~10s before the DOM is cleanly unwrapped at 11s. The Z instant Zen shortcut, prefers-reduced-motion, input/modal guards and the v0.7.7 mobile 2-step wake tap are unchanged."
+    ]
+  },
+  {
     "date": "2026-12-20",
     "version": "v0.7.7",
     "title": "Zen Mode & Uncanny Text Drift Enabled on Mobile with 2-Step Wake Tap",
