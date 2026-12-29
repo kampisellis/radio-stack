@@ -38,8 +38,8 @@ const BUILTIN_SAMPLERS = new Set([
   'sampler_pw_noisevol_hq', 'sampler_fw_noisevol_hq', 'sampler_fc_noisevol_hq', 'sampler_pc_noisevol_hq',
 ]);
 
-// Station-curated visual & audio-reactivity profiles (32 distinct flash/washout-screened WASM presets per station, 0 overlaps)
-// Default mode is Pure Crisp ASCII on every station (Desktop & Mobile); hybridGlow/zenGlow only apply if user opts into Hybrid mode.
+// Station-curated visual & audio-reactivity profiles (32–35 distinct flash/washout-screened WASM presets per station, 0 overlaps)
+// Default mode is Pure Crisp ASCII on the original 6 stations and gentle Hybrid petrol/aqua glow on CHILLY (ASCII fallback on narrow/touch).
 export const STATION_VISUAL_PROFILES = {
   riot: {
     label: 'RIOT',
@@ -220,6 +220,36 @@ export const STATION_VISUAL_PROFILES = {
     highlightKnee: 0.3,
     beatBoost: 0.08,
     presets: STATION_PRESET_POOLS.nocturne,
+  },
+  chilly: {
+    label: 'CHILLY',
+    defaultMode: 'hybrid',
+    hybridGlow: 0.1,
+    zenGlow: 0.16,
+    asciiFontSize: 13.5,
+    targetFps: 30,
+    baseFlow: 0.44,
+    cycleMs: 30000,
+    blendSec: 5.6,
+    beatSyncWaitQuiet: true,
+    charset: ' .,:;~=+*o#%@',
+    colorMix: 0.62,
+    secondaryRGB: [148, 242, 238],
+    analysisGain: 1.0,
+    analysisEQ: { type: 'highshelf', frequency: 3200, Q: 0.7, gain: -3 },
+    bandWeights: { bass: 0.56, mid: 0.36, high: 0.08 },
+    kickMix: { sub: 0.78, mid: 0.22 },
+    kickSensitivity: 1.02,
+    beatFloor: 0.036,
+    attack: 0.22,
+    release: 0.08,
+    beatRelease: 0.075,
+    contrast: 1.32,
+    blackFloor: 0.055,
+    gamma: 0.78,
+    highlightKnee: 0.32,
+    beatBoost: 0.09,
+    presets: STATION_PRESET_POOLS.chilly,
   },
 };
 

@@ -29,6 +29,7 @@ type Station struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Mount       string `json:"mount"`
+	Badge       string `json:"badge,omitempty"`
 	Theme       Theme  `json:"theme"`
 }
 
@@ -158,6 +159,7 @@ func (c *Config) NormalizeAndValidate() error {
 		st.Name = strings.TrimSpace(st.Name)
 		st.Description = strings.TrimSpace(st.Description)
 		st.Mount = strings.TrimSpace(st.Mount)
+		st.Badge = strings.TrimSpace(st.Badge)
 
 		if !slugPattern.MatchString(st.Slug) {
 			return fmt.Errorf("invalid station slug %q", st.Slug)

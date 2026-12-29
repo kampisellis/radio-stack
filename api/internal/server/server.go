@@ -251,6 +251,7 @@ type stationStateView struct {
 	Name        string            `json:"name"`
 	Description string            `json:"description"`
 	Mount       string            `json:"mount"`
+	Badge       string            `json:"badge,omitempty"`
 	Theme       config.Theme      `json:"theme"`
 	Listeners   int               `json:"listeners"`
 	NowPlaying  *store.NowPlaying `json:"now_playing"`
@@ -341,6 +342,7 @@ func (s *Server) handleGetState(w http.ResponseWriter, r *http.Request) {
 			Name:        st.Name,
 			Description: st.Description,
 			Mount:       st.Mount,
+			Badge:       st.Badge,
 			Theme:       st.Theme,
 			Listeners:   snap.ByStation[st.Slug],
 			NowPlaying:  nowPlayingMap[st.Slug],
@@ -776,6 +778,7 @@ func (s *Server) handleStreamsJSON(w http.ResponseWriter, r *http.Request) {
 		Name        string       `json:"name"`
 		Description string       `json:"description"`
 		URL         string       `json:"url"`
+		Badge       string       `json:"badge,omitempty"`
 		Theme       config.Theme `json:"theme"`
 	}
 
@@ -786,6 +789,7 @@ func (s *Server) handleStreamsJSON(w http.ResponseWriter, r *http.Request) {
 			Name:        st.Name,
 			Description: st.Description,
 			URL:         fmt.Sprintf("%s://%s%s", scheme, host, st.Mount),
+			Badge:       st.Badge,
 			Theme:       st.Theme,
 		})
 	}

@@ -20,6 +20,7 @@ func TestLoadStationsFileObjectAndArray(t *testing.T) {
 				"name": "ALPHA",
 				"description": "Ambient & Dub",
 				"mount": "/listen/alpha",
+				"badge": " NEW ",
 				"theme": {"accent": "#11aa22", "bg": "#000000", "menuBg": "#101010", "menuText": "#11aa22"}
 			}
 		]
@@ -35,8 +36,19 @@ func TestLoadStationsFileObjectAndArray(t *testing.T) {
 	if sf.SiteName != "test wave fm" {
 		t.Fatalf("expected site_name 'test wave fm', got %q", sf.SiteName)
 	}
-	if len(sf.Stations) != 1 || sf.Stations[0].Theme.Accent != "#11aa22" {
+	if len(sf.Stations) != 1 || sf.Stations[0].Theme.Accent != "#11aa22" || sf.Stations[0].Badge != " NEW " {
 		t.Fatalf("unexpected stations parsed: %+v", sf.Stations)
+	}
+	cfg := &Config{
+		SiteName:     sf.SiteName,
+		Stations:     sf.Stations,
+		AllowedHosts: sf.AllowedHosts,
+	}
+	if err := cfg.NormalizeAndValidate(); err != nil {
+		t.Fatalf("NormalizeAndValidate failed: %v", err)
+	}
+	if cfg.Stations[0].Badge != "NEW" {
+		t.Fatalf("expected trimmed badge 'NEW', got %q", cfg.Stations[0].Badge)
 	}
 
 	// Alias radio_name works when site_name is omitted.

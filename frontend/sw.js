@@ -1,7 +1,7 @@
 /* sw.js — Same-origin Service Worker for full Chrome Desktop & Android WebAPK installability.
  * Strictly NEVER intercepts or caches /listen/*, /api/*, /party/*, /covers/*, playlists, or SSE streams. */
 
-const SHELL_CACHE = 'muega-shell-v3';
+const SHELL_CACHE = 'muega-shell-v4';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

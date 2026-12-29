@@ -70,8 +70,8 @@
 
   .channel-option-main {
     flex-wrap: nowrap;
-    align-items: baseline;
-    gap: 8px;
+    align-items: center;
+    gap: 6px;
     overflow: hidden;
   }
 
@@ -306,8 +306,18 @@
   #current-channel {
     min-width: 118px;
     padding: 0 8px;
-    gap: 8px;
+    gap: 6px;
     font-size: 13px;
+  }
+
+  .current-channel-label {
+    gap: 5px;
+  }
+
+  .station-badge {
+    font-size: 8px;
+    padding: 1px 3px;
+    letter-spacing: 0.05em;
   }
 
   .top-action-btn {

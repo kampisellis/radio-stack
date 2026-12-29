@@ -130,10 +130,18 @@
   border: 1px solid var(--card-accent, var(--theme-color));
 }
 
+.station-card-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
 .station-card-name {
   font-size: 14px;
   font-weight: 700;
   letter-spacing: 0.06em;
+  white-space: nowrap;
 }
 
 .station-card-listeners {

@@ -2,7 +2,7 @@
   "id": "/",
   "name": "radio muega",
   "short_name": "radio muega",
-  "description": "Self-hosted multi-station web radio — 6 thematic stations, live chat, zero tracking.",
+  "description": "Self-hosted multi-station web radio — 7 thematic stations, live chat, zero tracking.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

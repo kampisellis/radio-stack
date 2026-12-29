@@ -10,6 +10,7 @@
     nocturne: { accent: '#ff66b2', bg: '#050014', menuBg: '#120030', menuText: '#ff66b2' },
     groove: { accent: '#f0d000', bg: '#000a06', menuBg: '#002414', menuText: '#f0d000' },
     asphalt: { accent: '#c76dff', bg: '#080012', menuBg: '#6a00b8', menuText: '#ffffff' },
+    chilly: { accent: '#24b8b8', bg: '#000a0c', menuBg: '#003b44', menuText: '#6ff2ea' },
   };
 
   function applyPalette(theme) {

@@ -216,6 +216,8 @@ func getStationDJProfile(slug string) stationDJProfile {
 		return stationDJProfile{defaultCross: 9.5, minCross: 6.5, maxCross: 12.0, fadeInRatio: 0.42, fadeOutRatio: 0.92}
 	case "nocturne":
 		return stationDJProfile{defaultCross: 9.0, minCross: 6.0, maxCross: 11.5, fadeInRatio: 0.44, fadeOutRatio: 0.94}
+	case "chilly":
+		return stationDJProfile{defaultCross: 8.5, minCross: 5.5, maxCross: 11.0, fadeInRatio: 0.42, fadeOutRatio: 0.92}
 	case "groove":
 		return stationDJProfile{defaultCross: 8.0, minCross: 5.5, maxCross: 10.5, fadeInRatio: 0.40, fadeOutRatio: 0.90}
 	case "fuzz":

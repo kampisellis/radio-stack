@@ -1,5 +1,15 @@
 [
   {
+    "date": "2026-12-29",
+    "version": "v0.9.0",
+    "title": "7th Station CHILLY (Soft Pop), Petrol Teal Palette & Config-Driven NEW Badge",
+    "entries": [
+      "Added 7th station CHILLY (Soft Pop, /listen/chilly) with a high-contrast Petrol Teal terminal palette (#24b8b8 / #000a0c / #003b44 / #6ff2ea) and zero-FOUC boot support.",
+      "Added config-driven optional station badge support (badge in stations.json & /api/state) rendered as a crisp 1px terminal NEW badge across the station selector button, dropdown, and [ STATIONS ] modal without inline styles or mobile overflow.",
+      "Curated and empirically verified 35 exclusive Soft Pop Butterchurn WASM presets for CHILLY (227 total presets across 7 stations, zero overlaps, zero whiteouts/errors) paired with a melodic hybrid GPU ASCII visual profile (13.5px, 2-tone petrol/aqua grading, 5.6s blend) and keyboard shortcuts 1–9."
+    ]
+  },
+  {
     "date": "2026-12-21",
     "version": "v0.8.0",
     "title": "Crisp Pure ASCII Redesign, Smooth 30 FPS Butterchurn Flow & Cleaner Audio Feed",

@@ -116,16 +116,28 @@ export function initAboutModal({ onSelectStation, onVisualizerToggle, onSleepTim
       const top = document.createElement('div');
       top.className = 'station-card-top';
 
+      const titleGroup = document.createElement('span');
+      titleGroup.className = 'station-card-title-group';
+
       const nameEl = document.createElement('span');
       nameEl.className = 'station-card-name notranslate';
       nameEl.setAttribute('translate', 'no');
       nameEl.textContent = st.name;
+      titleGroup.appendChild(nameEl);
+
+      if (st.badge) {
+        const badgeEl = document.createElement('span');
+        badgeEl.className = 'station-badge notranslate';
+        badgeEl.setAttribute('translate', 'no');
+        badgeEl.textContent = st.badge;
+        titleGroup.appendChild(badgeEl);
+      }
 
       const countEl = document.createElement('span');
       countEl.className = 'station-card-listeners';
       countEl.textContent = `${st.listeners || 0} listening`;
 
-      top.append(nameEl, countEl);
+      top.append(titleGroup, countEl);
 
       const descEl = document.createElement('p');
       descEl.className = 'station-card-desc';

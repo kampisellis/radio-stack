@@ -76,6 +76,19 @@
         "menuBg": "#6a00b8",
         "menuText": "#ffffff"
       }
+    },
+    {
+      "slug": "chilly",
+      "name": "CHILLY",
+      "description": "Soft Pop",
+      "mount": "/listen/chilly",
+      "badge": "NEW",
+      "theme": {
+        "accent": "#24b8b8",
+        "bg": "#000a0c",
+        "menuBg": "#003b44",
+        "menuText": "#6ff2ea"
+      }
     }
   ]
 }

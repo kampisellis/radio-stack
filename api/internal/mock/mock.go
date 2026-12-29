@@ -131,7 +131,7 @@ func ServeMockAudioStream(w http.ResponseWriter, r *http.Request, stationIdx int
 		flusher.Flush()
 	}
 
-	baseFreq := 110.0 * math.Pow(2, float64(stationIdx%6)/12.0)
+	baseFreq := 110.0 * math.Pow(2, float64(stationIdx%12)/12.0)
 	const chunkSamples = sampleRate / 10 // 100ms chunks
 	buf := make([]byte, chunkSamples*2)
 

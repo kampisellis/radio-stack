@@ -5,7 +5,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>radio muega</title>
-  <meta name="description" content="Self-hosted multi-station live web radio — 6 thematic stations, live chat, zero tracking." />
+  <meta name="description" content="Self-hosted multi-station live web radio — 7 thematic stations, live chat, zero tracking." />
   <meta name="theme-color" content="#000a06" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -14,7 +14,7 @@
 
   <!-- OpenGraph / Social Preview -->
   <meta property="og:title" content="radio muega" />
-  <meta property="og:description" content="Self-hosted multi-station live web radio — 6 thematic stations, live chat, zero tracking." />
+  <meta property="og:description" content="Self-hosted multi-station live web radio — 7 thematic stations, live chat, zero tracking." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://muega.cc/" />
   <meta property="og:image" content="https://muega.cc/icons/og-image.png" />
@@ -22,7 +22,7 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="radio muega" />
-  <meta name="twitter:description" content="Self-hosted multi-station live web radio — 6 thematic stations, live chat, zero tracking." />
+  <meta name="twitter:description" content="Self-hosted multi-station live web radio — 7 thematic stations, live chat, zero tracking." />
   <meta name="twitter:image" content="https://muega.cc/icons/og-image.png" />
 
   <link rel="icon" href="/favicon.ico?v=2" sizes="48x48" />
@@ -64,15 +64,27 @@
 
   <noscript>
     <div class="noscript-banner">
-      <p>JavaScript is disabled. Direct audio playlists are still available:</p>
+      <p>JavaScript is disabled. Direct audio streams and playlists are still available:</p>
+      <p>
+        <a href="/listen/riot">RIOT</a> &middot;
+        <a href="/listen/fuzz">FUZZ</a> &middot;
+        <a href="/listen/pulse">PULSE</a> &middot;
+        <a href="/listen/nocturne">NOCTURNE</a> &middot;
+        <a href="/listen/groove">GROOVE</a> &middot;
+        <a href="/listen/asphalt">ASPHALT</a> &middot;
+        <a href="/listen/chilly">CHILLY</a>
+      </p>
       <p><a href="streams.m3u">streams.m3u</a> &middot; <a href="streams.json">streams.json</a></p>
     </div>
   </noscript>
 
-  <!-- Top-left: 6-station selector -->
+  <!-- Top-left: 7-station selector -->
   <nav id="channel-selector" aria-label="Station selector">
     <button type="button" id="current-channel" aria-haspopup="listbox" aria-expanded="false">
-      <span id="current-channel-name" class="notranslate" translate="no">loading...</span>
+      <span class="current-channel-label">
+        <span id="current-channel-name" class="notranslate" translate="no">loading...</span>
+        <span id="current-channel-badge" class="station-badge station-badge-current notranslate" translate="no" hidden></span>
+      </span>
       <span class="dropdown-arrow" aria-hidden="true">&#9660;</span>
     </button>
     <div id="tutorial-tooltip" role="note">
@@ -445,7 +457,7 @@
                 <input type="text" id="set-charset" placeholder="auto (station default)" maxlength="20" spellcheck="false" />
               </label>
               <p class="setting-note">
-                In <strong>auto</strong> mode each station runs its own curated exclusive Butterchurn WASM deck (28 presets per
+                In <strong>auto</strong> mode each station runs its own curated exclusive Butterchurn WASM deck (32&ndash;35 presets per
                 station) filtered through a sharp GPU WebGL2 glyph-atlas ASCII shader. <strong>flow_speed</strong> scales
                 animation motion independently while keeping smooth 30+ FPS rendering. Disabling visualizer detaches Web Audio.
               </p>

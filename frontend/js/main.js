@@ -35,6 +35,7 @@ import { initAboutModal } from './about.js';
 const channelSelector = document.getElementById('channel-selector');
 const currentChannelBtn = document.getElementById('current-channel');
 const currentChannelName = document.getElementById('current-channel-name');
+const currentChannelBadge = document.getElementById('current-channel-badge');
 const channelDropdown = document.getElementById('channel-dropdown');
 const tutorialTooltip = document.getElementById('tutorial-tooltip');
 const partyToggleBtn = document.getElementById('party-toggle');
@@ -754,6 +755,14 @@ function renderDropdown() {
 
     mainSpan.appendChild(nameSpan);
 
+    if (st.badge) {
+      const badgeSpan = document.createElement('span');
+      badgeSpan.className = 'station-badge notranslate';
+      badgeSpan.setAttribute('translate', 'no');
+      badgeSpan.textContent = st.badge;
+      mainSpan.appendChild(badgeSpan);
+    }
+
     if (st.description) {
       const descSpan = document.createElement('span');
       descSpan.className = 'channel-option-desc';
@@ -944,7 +953,7 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
 
-  if (ev.key >= '1' && ev.key <= '6') {
+  if (ev.key >= '1' && ev.key <= '9') {
     if (ev.repeat) return;
     const idx = Number(ev.key) - 1;
     if (idx >= 0 && idx < state.stations.length) {
@@ -967,6 +976,11 @@ function renderCurrentStationUI({ announce = false, forceAnnounce = false } = {}
   devMenu.refreshStation();
 
   if (currentChannelName) currentChannelName.textContent = st.name;
+  if (currentChannelBadge) {
+    const badgeText = typeof st.badge === 'string' ? st.badge.trim() : '';
+    currentChannelBadge.textContent = badgeText;
+    currentChannelBadge.hidden = !badgeText;
+  }
   renderDropdown();
   renderListeners();
   panels.renderHistory();

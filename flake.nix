@@ -314,7 +314,7 @@
               writeFileSync(outPath, bundle, "utf8");
               EOF
 
-              printf '%s\n' 'butterchurn@3.0.0-beta.5+curated-192-v4' > "$out/.stamp"
+              printf '%s\n' 'butterchurn@3.0.0-beta.5+curated-227-v5' > "$out/.stamp"
               runHook postInstall
             '';
 

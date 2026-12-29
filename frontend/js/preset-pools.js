@@ -1,4 +1,4 @@
-/* preset-pools.js — Curated station-exclusive Butterchurn WASM presets (32 per station, 192 total, 0 overlaps, empirically flash/washout screened) */
+/* preset-pools.js — Curated station-exclusive Butterchurn WASM presets (32–35 per station, 227 total, 0 overlaps, empirically flash/washout screened) */
 
 export const STATION_PRESET_POOLS = {
   pulse: [
@@ -204,5 +204,42 @@ export const STATION_PRESET_POOLS = {
     "Aderrasi - Airhandler (Principle of Sharing)",
     "Flexi - wild at range",
     "_Mig_014_version2",
+  ],
+  chilly: [
+    "Aderrasi - Graft (First Rate Heart)",
+    "Aderrasi - Potion of Spirits",
+    "Aderrasi - Curse of the Mirror Emu",
+    "Eo.S. + Phat - Emergent factors",
+    "EVET + Flexi - Rainbox Splash Poolz",
+    "Flexi - alien fish pond",
+    "flexi - jelly fish mandala",
+    "Flexi - mindblob [shiny mix]",
+    "flexi - mom, why the sky looks different today",
+    "flexi - borderline imagery",
+    "Flexi, Rovastar + Geiss - Fractopia vs bas relief",
+    "Geiss - Planet 1",
+    "_Geiss - Brain Zoom 3 (Color Emboss Mix)",
+    "_Vovan + Geiss - Bass With Flover (Feedback Mix) 2",
+    "martin - ice flames",
+    "martin - infinity (2010 update)",
+    "Martin - journey into space",
+    "martin - rogue wave -ps3",
+    "martin - satellite view",
+    "martin - soma in pink",
+    "Martin - disco mix 6",
+    "MilkDrop2077.R037",
+    "Rovastar - Hyperspace",
+    "Rovastar - Oozing Resistance",
+    "Rovastar + Geiss - Hyperkaleidoscope Glow 2 motion blur (Jelly)",
+    "Rovastar + Telek - Altars of Madness (Rolling Oceans Mix)",
+    "Telek - Sine Wave",
+    "The NG + Flexi + BDRV - Ultramix, Aderrasi + Flexi - Predator Prey Spirals, Flexi - Jellyfish Jam",
+    "TonyMilkdrop - Magellan's Nebula [Flexi - fancy + $this shall not retain]",
+    "TonyMilkdrop - Magellan's Nebula [Flexi - you enter first + multiverse]",
+    "Zylot - True Visionary (Final Mix)",
+    "_Mig_039",
+    "_Mig_049",
+    "_Mig_056",
+    "fed - slowfast 1.1",
   ],
 };

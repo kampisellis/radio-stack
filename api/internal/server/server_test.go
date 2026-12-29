@@ -48,6 +48,7 @@ func newTestEnv(t *testing.T, mockMode bool, frontendDir string, ntfyEndpoint st
 				Name:        "BETA",
 				Description: "Test Beta Stream",
 				Mount:       "/listen/beta",
+				Badge:       "NEW",
 				Theme: config.Theme{
 					Accent:   "#8cff00",
 					Bg:       "#000800",
@@ -127,6 +128,7 @@ func TestGetStateExposesConfigSiteNameAndStationThemes(t *testing.T) {
 			Name        string       `json:"name"`
 			Description string       `json:"description"`
 			Mount       string       `json:"mount"`
+			Badge       string       `json:"badge"`
 			Theme       config.Theme `json:"theme"`
 		} `json:"stations"`
 	}
@@ -138,6 +140,12 @@ func TestGetStateExposesConfigSiteNameAndStationThemes(t *testing.T) {
 	}
 	if len(body.Stations) != 2 || body.Stations[0].Theme.Accent != "#ff2a2a" || body.Stations[1].Theme.MenuBg != "#8cff00" {
 		t.Fatalf("unexpected stations in /api/state: %+v", body.Stations)
+	}
+	if body.Stations[0].Badge != "" || body.Stations[1].Badge != "NEW" {
+		t.Fatalf("expected alpha badge '' and beta badge 'NEW', got %q and %q", body.Stations[0].Badge, body.Stations[1].Badge)
+	}
+	if strings.Contains(rec.Body.String(), `"slug":"alpha","name":"ALPHA","description":"Test Alpha Stream","mount":"/listen/alpha","badge"`) {
+		t.Fatalf("expected empty badge to be omitted via omitempty: %s", rec.Body.String())
 	}
 }
 
